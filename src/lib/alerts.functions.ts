@@ -69,7 +69,7 @@ export const generateAlerts = createServerFn({ method: "POST" })
     // 3. Overdue invoices
     const { data: invs } = await supabase
       .from("invoices")
-      .select("id,invoice_number,due_date,total_amount,status")
+      .select("id,invoice_number,due_date,total,status")
       .in("status", ["sent", "draft"])
       .not("due_date", "is", null)
       .lt("due_date", nowIso);
@@ -79,7 +79,7 @@ export const generateAlerts = createServerFn({ method: "POST" })
         type: "invoice_overdue",
         severity: "error",
         title: `فاتورة متأخرة: ${i.invoice_number}`,
-        message: `المبلغ: ${Number(i.total_amount ?? 0).toFixed(2)} MAD — استحقت في ${new Date(i.due_date).toLocaleDateString("ar")}`,
+        message: `المبلغ: ${Number(i.total ?? 0).toFixed(2)} MAD — استحقت في ${new Date(i.due_date).toLocaleDateString("ar")}`,
         link: "/app/invoices",
       });
     });

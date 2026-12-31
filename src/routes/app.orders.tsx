@@ -325,6 +325,9 @@ function OrdersPage() {
                       {(o.status === "confirmed" || o.status === "pending") && (
                         <Button variant="ghost" size="sm" onClick={() => onConvert(o)} title="تحويل لشحنة" className="text-accent"><Truck className="h-4 w-4" /></Button>
                       )}
+                      {["confirmed", "assigned", "in_transit"].includes(o.status) && (
+                        <Button variant="outline" size="sm" onClick={() => setStatus(o.id, "delivered", "سُلّم الطلب ودخل الإيراد")}>تسليم</Button>
+                      )}
                       <Button variant="ghost" size="sm" onClick={() => onPrint(o)} title="طباعة"><Printer className="h-4 w-4" /></Button>
                       <Button variant="ghost" size="sm" onClick={() => onDelete(o.id)} title="حذف"
                         className="text-destructive hover:bg-destructive/10 hover:text-destructive"><Trash2 className="h-4 w-4" /></Button>

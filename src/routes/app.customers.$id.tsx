@@ -24,7 +24,7 @@ function Customer360Page() {
       const [c, ct, inv, tr, or, dc] = await Promise.all([
         supabase.from("customers").select("*").eq("id", id).maybeSingle(),
         supabase.from("contracts").select("id,contract_number,start_date,end_date,value,status,archived_at").eq("customer_id", id).order("created_at", { ascending: false }),
-        supabase.from("invoices").select("id,invoice_number,total_amount,status,issue_date,due_date").eq("customer_id", id).order("issue_date", { ascending: false }),
+        supabase.from("invoices").select("id,invoice_number,total,paid_amount,status,issue_date,due_date,archived_at").eq("customer_id", id).order("issue_date", { ascending: false }),
         supabase.from("trips").select("id,trip_number,status,revenue,start_date,end_date").eq("customer_id", id).order("created_at", { ascending: false }).limit(20),
         supabase.from("transport_orders").select("id,order_number,status,origin,destination,created_at").eq("customer_id", id).order("created_at", { ascending: false }).limit(20),
         supabase.from("documents").select("id,title,category,created_at").eq("customer_id", id).order("created_at", { ascending: false }).limit(20),
@@ -43,10 +43,11 @@ function Customer360Page() {
   if (loading) return <div className="flex items-center justify-center py-16"><Loader2 className="h-6 w-6 animate-spin text-accent" /></div>;
   if (!customer) return <div className="p-8 text-center text-muted-foreground">لم يتم العثور على العميل.</div>;
 
-  const totalInvoiced = invoices.reduce((s, i) => s + Number(i.total_amount || 0), 0);
-  const totalPaid = invoices.filter((i) => i.status === "paid").reduce((s, i) => s + Number(i.total_amount || 0), 0);
-  const outstanding = totalInvoiced - totalPaid;
-  const revenue = trips.reduce((s, t) => s + Number(t.revenue || 0), 0);
+  const issued = invoices.filter((i) => !i.archived_at && ["sent","partial","paid","overdue"].includes(i.status));
+  const totalInvoiced = issued.reduce((s, i) => s + Number(i.total || 0), 0);
+  const totalPaid = issued.reduce((s, i) => s + Math.min(Number(i.paid_amount || 0), Number(i.total || 0)), 0);
+  const outstanding = Math.max(totalInvoiced - totalPaid, 0);
+  const revenue = trips.filter((t) => t.status === "completed").reduce((s, t) => s + Number(t.revenue || 0), 0);
 
   return (
     <>
@@ -97,7 +98,7 @@ function Customer360Page() {
         <>
           <td className="p-3 font-mono text-xs">{i.invoice_number}</td>
           <td className="p-3">{i.issue_date}</td>
-          <td className="p-3">{Number(i.total_amount || 0).toLocaleString()}</td>
+          <td className="p-3">{Number(i.total || 0).toLocaleString()}</td>
           <td className="p-3">{i.status}</td>
         </>
       )} headers={["الرقم", "التاريخ", "المبلغ", "الحالة"]} />

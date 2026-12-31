@@ -48,6 +48,7 @@ const CAT_LABEL = Object.fromEntries(CATEGORIES.map((c) => [c.k, c.label]));
 function FinancePage() {
   const [expenses, setExpenses] = useState<Expense[]>([]);
   const [revenue, setRevenue] = useState(0);
+  const [extraCost, setExtraCost] = useState(0);
   const [loading, setLoading] = useState(true);
   const [open, setOpen] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -60,10 +61,15 @@ function FinancePage() {
 
   const load = async () => {
     setLoading(true);
-    const [{ data: exp }, { data: orders }] = await Promise.all([
+    const [{ data: exp }, { data: orders }, { data: fuel }, { data: maint }] = await Promise.all([
       supabase.from("expenses").select("id,expense_date,category,description,amount").order("expense_date", { ascending: false }),
-      supabase.from("transport_orders").select("price").eq("status", "delivered"),
+      supabase.from("transport_orders").select("price,currency").eq("status", "delivered"),
+      supabase.from("fuel_logs").select("cost"),
+      supabase.from("maintenance_records").select("cost,status"),
     ]);
+    const fuelTotal = (fuel ?? []).reduce((a: number, r: any) => a + Number(r.cost ?? 0), 0);
+    const maintTotal = (maint ?? []).filter((r: any) => r.status === "completed").reduce((a: number, r: any) => a + Number(r.cost ?? 0), 0);
+    setExtraCost(fuelTotal + maintTotal);
     setExpenses(exp ?? []);
     setRevenue((orders ?? []).reduce((s: number, r: any) => s + Number(r.price ?? 0), 0));
     setLoading(false);
@@ -97,7 +103,7 @@ function FinancePage() {
     if (error) toast.error(error.message); else { toast.success("تم الحذف"); load(); }
   };
 
-  const totalExpense = expenses.reduce((s, r) => s + Number(r.amount), 0);
+  const totalExpense = expenses.filter((r) => r.category !== "fuel" && r.category !== "maintenance").reduce((s, r) => s + Number(r.amount), 0) + extraCost;
   const net = revenue - totalExpense;
   const margin = revenue > 0 ? (net / revenue) * 100 : 0;
 

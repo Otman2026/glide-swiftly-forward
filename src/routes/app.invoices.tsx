@@ -54,6 +54,7 @@ type Item = { description: string; quantity: number; unit_price: number };
 const STATUS: Record<string, { label: string; variant: "default" | "secondary" | "destructive" | "outline" }> = {
   draft: { label: "مسودة", variant: "outline" },
   sent: { label: "مُرسلة", variant: "secondary" },
+  partial: { label: "مدفوعة جزئيًا", variant: "secondary" },
   paid: { label: "مدفوعة", variant: "default" },
   overdue: { label: "متأخرة", variant: "destructive" },
   cancelled: { label: "ملغاة", variant: "outline" },
@@ -77,7 +78,7 @@ function InvoicesPage() {
     issue_date: new Date().toISOString().slice(0, 10),
     due_date: "",
     status: "draft",
-    tax_rate: 19,
+    tax_rate: 20,
     notes: "",
   });
   const [items, setItems] = useState<Item[]>([{ description: "", quantity: 1, unit_price: 0 }]);
@@ -216,6 +217,30 @@ function InvoicesPage() {
     load();
   }
 
+  async function recordPayment(inv: Invoice) {
+    const remaining = Math.max(Number(inv.total) - Number(inv.paid_amount), 0);
+    if (remaining <= 0) return toast.info("الفاتورة مؤداة بالكامل");
+    const raw = prompt(`المتبقي ${remaining.toFixed(2)} MAD — مبلغ الأداء الآن:`, remaining.toFixed(2));
+    if (raw === null) return;
+    const amount = Number(raw);
+    if (!Number.isFinite(amount) || amount <= 0 || amount > remaining) return toast.error("مبلغ أداء غير صالح أو يتجاوز المتبقي");
+    const paid = Number(inv.paid_amount) + amount;
+    const status = paid >= Number(inv.total) ? "paid" : "partial";
+    const { error } = await supabase.from("invoices").update({ paid_amount: paid, status }).eq("id", inv.id);
+    if (error) return toast.error(error.message);
+    toast.success(status === "paid" ? "أُديت الفاتورة بالكامل" : "سُجل أداء جزئي");
+    load();
+  }
+
+  async function cancelInvoice(inv: Invoice) {
+    if (Number(inv.paid_amount) > 0) return toast.error("لا تُلغى فاتورة عليها أداء؛ استرجع الأداء أولًا");
+    if (!confirm("إلغاء الفاتورة؟ تبقى في السجل ولا تدخل الحسابات.")) return;
+    const { error } = await supabase.from("invoices").update({ status: "cancelled" }).eq("id", inv.id);
+    if (error) return toast.error(error.message);
+    toast.success("أُلغيت الفاتورة");
+    load();
+  }
+
   async function openView(inv: Invoice) {
     setViewing(inv);
     const { data } = await supabase.from("invoice_items").select("*").eq("invoice_id", inv.id);
@@ -233,9 +258,10 @@ function InvoicesPage() {
     [rows, q, customerMap],
   );
   const kpi = useMemo(() => {
-    const total = filtered.reduce((s, r) => s + Number(r.total), 0);
-    const paid = filtered.reduce((s, r) => s + Number(r.paid_amount), 0);
-    return { count: filtered.length, total, paid, due: total - paid };
+    const issued = filtered.filter((r) => ["sent", "partial", "paid", "overdue"].includes(r.status));
+    const total = issued.reduce((s, r) => s + Number(r.total), 0);
+    const paid = issued.reduce((s, r) => s + Math.min(Number(r.paid_amount), Number(r.total)), 0);
+    return { count: filtered.length, total, paid, due: Math.max(total - paid, 0) };
   }, [filtered]);
 
   return (
@@ -415,8 +441,20 @@ function InvoicesPage() {
                   <td className="p-3">
                     <Badge variant={STATUS[r.status]?.variant ?? "outline"}>{STATUS[r.status]?.label ?? r.status}</Badge>
                   </td>
-                  <td className="p-3" onClick={(e) => e.stopPropagation()}>
-                    <Button variant="ghost" size="icon" onClick={() => remove(r.id)}>
+                  <td className="p-3 whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+                    {["sent", "partial", "overdue"].includes(r.status) && (
+                      <Button variant="outline" size="sm" onClick={() => recordPayment(r)}>تسجيل أداء</Button>
+                    )}
+                    {r.status === "draft" && (
+                      <Button variant="outline" size="sm" onClick={async () => {
+                        const { error } = await supabase.from("invoices").update({ status: "sent" }).eq("id", r.id);
+                        if (error) toast.error(error.message); else { toast.success("أُرسلت الفاتورة"); load(); }
+                      }}>إرسال</Button>
+                    )}
+                    {!["paid", "cancelled"].includes(r.status) && (
+                      <Button variant="ghost" size="sm" onClick={() => cancelInvoice(r)}>إلغاء</Button>
+                    )}
+                    <Button variant="ghost" size="icon" onClick={() => remove(r.id)} aria-label="حذف">
                       <Trash2 className="h-4 w-4 text-destructive" />
                     </Button>
                   </td>
