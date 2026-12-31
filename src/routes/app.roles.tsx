@@ -120,11 +120,16 @@ function RolesPage() {
 
   const save = async () => {
     if (!tenantId) return;
+    if (!isAdmin) return toast.error("غير مصرح: مدير الشركة فقط يمكنه تعديل مصفوفة الصلاحيات داخل شركته.");
     setSaving(true);
-    const rows = Object.entries(overrides).map(([k, level]) => {
-      const [module, role] = k.split("::");
-      return { tenant_id: tenantId, module, role: role as RoleKey, level };
-    });
+    // system_owner never appears in the matrix and is never written here;
+    // its permissions are not grantable or editable by anyone in the UI.
+    const rows = Object.entries(overrides)
+      .filter(([k]) => !k.endsWith("::system_owner"))
+      .map(([k, level]) => {
+        const [module, role] = k.split("::");
+        return { tenant_id: tenantId, module, role: role as RoleKey, level };
+      });
     const { error } = await supabase
       .from("tenant_role_permissions")
       .upsert(rows, { onConflict: "tenant_id,role,module" });

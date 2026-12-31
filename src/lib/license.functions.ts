@@ -107,6 +107,14 @@ export const refreshOfflineToken = createServerFn({ method: "POST" })
     const tenantId = profile?.tenant_id;
     if (!tenantId) throw new Error("لا توجد شركة");
 
+    // Only the company admin (or system owner) may mint offline tokens.
+    const [{ data: role }, { data: sys }] = await Promise.all([
+      supabase.from("user_roles").select("role")
+        .eq("user_id", userId).eq("tenant_id", tenantId).eq("role", "company_admin").maybeSingle(),
+      supabase.rpc("is_system_owner", { _user_id: userId }),
+    ]);
+    if (!role && !sys) throw new Error("مدير الشركة فقط يمكنه تحديث رمز العمل دون اتصال");
+
     const { data: lic } = await supabase
       .from("license_keys")
       .select("*")

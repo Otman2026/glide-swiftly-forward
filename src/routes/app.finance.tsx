@@ -1,7 +1,8 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useMemo, useState } from "react";
 import { PageHeader, EmptyState } from "@/components/dashboard-layout";
-import { Wallet, Plus, Loader2, Trash2, TrendingUp, TrendingDown } from "lucide-react";
+import { Wallet, Plus, Loader2, Trash2, TrendingUp, TrendingDown, Landmark, HandCoins, CircleDollarSign, Clock } from "lucide-react";
+import { collectedCash, customerReceivable } from "@/lib/accounting";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -47,6 +48,8 @@ const CAT_LABEL = Object.fromEntries(CATEGORIES.map((c) => [c.k, c.label]));
 
 function FinancePage() {
   const [expenses, setExpenses] = useState<Expense[]>([]);
+  const [collected, setCollected] = useState(0);
+  const [receivable, setReceivable] = useState(0);
   const [revenue, setRevenue] = useState(0);
   const [extraCost, setExtraCost] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -61,12 +64,15 @@ function FinancePage() {
 
   const load = async () => {
     setLoading(true);
-    const [{ data: exp }, { data: orders }, { data: fuel }, { data: maint }] = await Promise.all([
+    const [{ data: exp }, { data: orders }, { data: fuel }, { data: maint }, { data: invoices }] = await Promise.all([
       supabase.from("expenses").select("id,expense_date,category,description,amount").order("expense_date", { ascending: false }),
       supabase.from("transport_orders").select("price,currency").eq("status", "delivered"),
       supabase.from("fuel_logs").select("cost"),
       supabase.from("maintenance_records").select("cost,status"),
+      supabase.from("invoices").select("total,paid_amount,status,archived_at"),
     ]);
+    setCollected(collectedCash(invoices as never));
+    setReceivable(customerReceivable(invoices as never));
     const fuelTotal = (fuel ?? []).reduce((a: number, r: any) => a + Number(r.cost ?? 0), 0);
     const maintTotal = (maint ?? []).filter((r: any) => r.status === "completed").reduce((a: number, r: any) => a + Number(r.cost ?? 0), 0);
     setExtraCost(fuelTotal + maintTotal);
@@ -163,6 +169,49 @@ function FinancePage() {
         <div className="rounded-2xl border border-border bg-card p-6">
           <div className="text-xs text-muted-foreground">هامش الربحية</div>
           <div className="mt-2 text-3xl font-black text-accent">{margin.toFixed(1)}%</div>
+        </div>
+      </div>
+
+      {/* Treasury / supplier debt: no payments, treasury or suppliers tables
+          exist yet, so this panel shows only real figures from invoices and
+          declares the rest pending the documented proposed migration. It
+          never invents a cash balance and never claims a server save. */}
+      <div className="mt-6 rounded-2xl border border-border bg-card p-6">
+        <div className="mb-1 flex items-center gap-2">
+          <Landmark className="h-5 w-5 text-accent" />
+          <h3 className="font-bold text-foreground">الصندوق والبنك وديون الموردين</h3>
+          <span className="inline-flex items-center gap-1 rounded-full bg-warning/10 px-2 py-0.5 text-[11px] font-bold text-warning">
+            <Clock className="h-3 w-3" /> بانتظار تفعيل قاعدة البيانات
+          </span>
+        </div>
+        <p className="mb-4 text-sm leading-relaxed text-muted-foreground">
+          جداول المدفوعات وحسابات الصندوق/البنك والموردين غير موجودة بعد في قاعدة البيانات،
+          والترحيل المقترح موثّق وجاهز لكنه لا يُطبَّق إلا بعد نسخة احتياطية قابلة للاستعادة.
+          لذلك لا تظهر هنا أرصدة مخترعة ولا يُدّعى حفظ خادمي. عند التفعيل: دين المورد يُحتسب
+          مصروفًا مرة واحدة عند تسجيله، والدفع بعده يخصم النقد من الصندوق/البنك مرة واحدة
+          وينقص الدين بالمبلغ نفسه دون عدّ مزدوج، والتسبيق الزائد يظهر منفصلًا عن الدين.
+        </p>
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="rounded-xl bg-secondary/50 p-4">
+            <div className="flex items-center gap-1.5 text-xs text-muted-foreground"><HandCoins className="h-3.5 w-3.5" /> المحصّل من العملاء (فعلي)</div>
+            <div className="mt-1 text-xl font-black text-success">{collected.toLocaleString("fr-MA", { maximumFractionDigits: 0 })} MAD</div>
+            <div className="text-[11px] text-muted-foreground">أداء فواتير صادرة، من قسم الفواتير</div>
+          </div>
+          <div className="rounded-xl bg-secondary/50 p-4">
+            <div className="flex items-center gap-1.5 text-xs text-muted-foreground"><CircleDollarSign className="h-3.5 w-3.5" /> مستحقات العملاء (فعلي)</div>
+            <div className="mt-1 text-xl font-black text-warning">{receivable.toLocaleString("fr-MA", { maximumFractionDigits: 0 })} MAD</div>
+            <div className="text-[11px] text-muted-foreground">فواتير صادرة غير مؤداة بالكامل</div>
+          </div>
+          <div className="rounded-xl bg-secondary/50 p-4">
+            <div className="text-xs text-muted-foreground">رصيد الصندوق / البنك</div>
+            <div className="mt-1 text-xl font-black text-muted-foreground">—</div>
+            <div className="text-[11px] text-muted-foreground">يظهر بعد ترحيل جداول الصندوق والمدفوعات</div>
+          </div>
+          <div className="rounded-xl bg-secondary/50 p-4">
+            <div className="text-xs text-muted-foreground">ديون الموردين المتبقية</div>
+            <div className="mt-1 text-xl font-black text-muted-foreground">—</div>
+            <div className="text-[11px] text-muted-foreground">تظهر بعد ترحيل جداول الموردين والمدفوعات</div>
+          </div>
         </div>
       </div>
 
