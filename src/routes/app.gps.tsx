@@ -8,6 +8,7 @@ import { Radio, Plus, Loader2, X, Trash2, Pencil, CheckCircle2, XCircle, Setting
 import { toast } from "sonner";
 import { useServerFn } from "@tanstack/react-start";
 import { syncTraccarPositions, testTraccarConnection } from "@/lib/traccar.functions";
+import { normalizeTraccarBaseUrl } from "@/lib/traccar-match";
 
 export const Route = createFileRoute("/app/gps")({
   component: GpsPage,
@@ -449,6 +450,7 @@ function TraccarSettingsDialog({ onClose }: { onClose: () => void }) {
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
   const [tenantId, setTenantId] = useState<string | null>(null);
+  const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
   const [remoteDevices, setRemoteDevices] = useState<Array<{ id: number; name: string; uniqueId: string; status: string }>>([]);
   const testFn = useServerFn(testTraccarConnection);
 
@@ -481,28 +483,41 @@ function TraccarSettingsDialog({ onClose }: { onClose: () => void }) {
   }, [onClose]);
 
   const save = async () => {
-    if (!tenantId) return;
-    if (!form.base_url.trim()) return toast.error("عنوان الخادم مطلوب");
-    setSaving(true);
+    if (!tenantId) { setStatus({ ok: false, text: "GPS-CFG-02: لا شركة مرتبطة بحسابك بعد — أنشئ شركتك من صفحة المركبات أولًا." }); return; }
+    if (!form.base_url.trim()) { setStatus({ ok: false, text: "أدخل عنوان خادم Traccar أولًا، مثل https://demo.traccar.org" }); return; }
+    setSaving(true); setStatus(null);
+    const normalized = normalizeTraccarBaseUrl(form.base_url);
     const payload: { tenant_id: string; base_url: string; username: string | null; enabled: boolean; password?: string } = {
       tenant_id: tenantId,
-      base_url: form.base_url.trim().replace(/\/+$/, ""),
+      base_url: normalized.url,
       username: form.username || null,
       enabled: form.enabled,
     };
-    // Only overwrite the stored password when a new one is typed.
     if (form.password) payload.password = form.password;
     const { error } = await supabase
       .from("traccar_configs")
       .upsert(payload, { onConflict: "tenant_id" });
+    if (error) {
+      setSaving(false);
+      const text = /row-level security|permission/i.test(error.message)
+        ? "GPS-RLS-01: سياسة الحماية رفضت الحفظ — حسابك يحتاج دور مدير شركة داخل شركته. سجّل خروجًا ودخولًا ثم أعد المحاولة، وإن بقي الرفض أرسل هذا الرمز."
+        : `تعذّر الحفظ: ${error.message}`;
+      setStatus({ ok: false, text }); toast.error(text); return;
+    }
+    const { data: back } = await supabase
+      .from("traccar_configs").select("base_url,username,enabled")
+      .eq("tenant_id", tenantId).maybeSingle();
     setSaving(false);
-    if (error) return toast.error(error.message);
-    toast.success("تم الحفظ");
+    if (!back) { setStatus({ ok: false, text: "GPS-CFG-03: لم يظهر الإعداد بعد الحفظ — حدّث الصفحة وأعد المحاولة." }); return; }
+    setForm((f) => ({ ...f, base_url: back.base_url, password: "" }));
+    const text = `تم حفظ إعدادات Traccar فعليًا: ${back.base_url}${back.username ? ` — المستخدم ${back.username}` : " — بلا اسم مستخدم بعد"}${back.enabled ? " — الربط مفعّل" : " — الربط غير مفعّل"}${normalized.corrected ? " (صُحّح العنوان من عنوان إرسال الهاتف إلى عنوان القراءة)" : ""}. الآن اضغط «اختبار وجلب الأجهزة».`;
+    setStatus({ ok: true, text }); toast.success("تم حفظ إعدادات Traccar");
   };
 
   const test = async () => {
-    if (!form.base_url.trim()) return toast.error("أدخل عنوان الخادم أولاً");
-    setTesting(true);
+    if (!form.base_url.trim()) { setStatus({ ok: false, text: "أدخل عنوان الخادم أولاً، مثل https://demo.traccar.org" }); return; }
+    if (!form.username?.trim()) { setStatus({ ok: false, text: "GPS-AUTH-02: اسم مستخدم حساب Traccar فارغ، والخادم لن يعطي الأجهزة بلا حساب. أنشئ حسابًا على موقع Traccar وأدخل بريده وكلمة سره هنا داخل التطبيق فقط، ثم احفظ واجلب الأجهزة." }); return; }
+    setTesting(true); setStatus(null);
     try {
       const r = await testFn({
         data: {
@@ -512,9 +527,11 @@ function TraccarSettingsDialog({ onClose }: { onClose: () => void }) {
         },
       });
       setRemoteDevices(r.devices);
+      setStatus({ ok: r.count > 0, text: r.count > 0 ? `اتصال ناجح — ${r.count} جهاز على خادم Traccar، ظاهرة في القائمة أسفل. تأكد أن معرّف جهازك بينها ثم احفظ وزامِن من التتبع الحي.` : "GPS-DEV-01: الاتصال نجح لكن لا أجهزة على خادم Traccar بحسابك بعد. ادخل موقع Traccar بنفس الحساب وأضف جهازًا بمعرّف uniqueId مطابق لجهازك هنا، ثم اجلب الأجهزة من جديد." });
       toast.success(`اتصال ناجح — ${r.count} جهاز في Traccar${r.correctedUrl ? ` (صُحّح العنوان إلى ${r.correctedUrl})` : ""}${r.count === 0 ? " — لا أجهزة على الخادم بعد: أضف جهازًا في موقع Traccar بنفس المعرّف" : ""}`);
     } catch (e: any) {
-      toast.error(e?.message ?? "فشل الاتصال");
+      const text = e?.message ?? "فشل الاتصال بخادم Traccar";
+      setStatus({ ok: false, text }); toast.error(text);
     } finally {
       setTesting(false);
     }
@@ -609,7 +626,10 @@ function TraccarSettingsDialog({ onClose }: { onClose: () => void }) {
             )}
           </div>
         )}
-        <div className="mt-5 flex justify-end gap-2">
+        {status && (
+        <div className={`mt-4 rounded-xl border p-3 text-sm ${status.ok ? "border-success/40 bg-success/10" : "border-warning/40 bg-warning/10"}`}>{status.text}</div>
+      )}
+      <div className="mt-5 flex flex-wrap justify-end gap-2">
           <button
             onClick={test}
             disabled={testing}
