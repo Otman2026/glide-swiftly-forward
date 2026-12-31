@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { Truck, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
+import { activateLicense } from "@/lib/license.functions";
 
 export const Route = createFileRoute("/auth")({
   head: () => ({
@@ -23,6 +24,7 @@ function AuthPage() {
   const [password, setPassword] = useState("");
   const [fullName, setFullName] = useState("");
   const [companyName, setCompanyName] = useState("");
+  const [activationCode, setActivationCode] = useState("");
   const [loading, setLoading] = useState(false);
 
   async function routeByProfile() {
@@ -75,7 +77,7 @@ function AuthPage() {
           return;
         }
         const syntheticEmail = `${uname.toLowerCase()}@saifo.local`;
-        const { error } = await supabase.auth.signUp({
+        const { data: signUpData, error } = await supabase.auth.signUp({
           email: syntheticEmail,
           password,
           options: {
@@ -88,7 +90,25 @@ function AuthPage() {
           },
         });
         if (error) throw error;
-        toast.success("تم إنشاء الحساب. يمكنك تسجيل الدخول الآن.");
+        const code = activationCode.trim();
+        if (code && signUpData.session) {
+          // Activation code supplied at account creation: link it to the new
+          // company immediately through the existing server function.
+          try {
+            const r = await activateLicense({ data: { license_key: code } });
+            toast.success(`تم إنشاء الحساب وتفعيل الرمز — الباقة: ${r.plan_key}`);
+            await routeByProfile();
+            return;
+          } catch (e) {
+            toast.warning(
+              `تم إنشاء الحساب، لكن تعذّر تفعيل الرمز الآن: ${e instanceof Error ? e.message : "خطأ"}. أدخله بعد الدخول من قسم «التراخيص»؛ تجربتك المجانية تعمل في الأثناء.`,
+            );
+          }
+        } else if (code) {
+          toast.success("تم إنشاء الحساب. سجّل دخولك ثم أدخل رمز التفعيل من قسم «التراخيص» لربطه بشركتك.");
+        } else {
+          toast.success("تم إنشاء الحساب مع تجربة مجانية 14 يومًا. بعدها يلزم اشتراك نشط أو رمز تفعيل، وبياناتك تبقى محفوظة.");
+        }
         setMode("signin");
         setIdentifier(uname);
       } else {
@@ -178,6 +198,23 @@ function AuthPage() {
                   />
                   <p className="mt-1 text-xs text-muted-foreground">
                     يستخدم للدخول. البريد الإلكتروني اختياري ويمكن ربطه لاحقاً من الإعدادات.
+                  </p>
+                </div>
+                <div>
+                  <label className="mb-1.5 block text-sm font-semibold text-foreground">
+                    رمز التفعيل <span className="text-xs font-normal text-muted-foreground">(اختياري)</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={activationCode}
+                    onChange={(e) => setActivationCode(e.target.value.toUpperCase())}
+                    placeholder="SAIFO-XXXX-XXXX-XXXX-XXXX"
+                    className="h-11 w-full rounded-lg border border-border bg-background px-3 font-mono text-sm focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/20"
+                    dir="ltr"
+                  />
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    إن زوّدك مالك النظام برمز تفعيل أدخله هنا ليُربط بشركتك فور إنشاء الحساب.
+                    بدونه تبدأ تجربة مجانية 14 يومًا، وبعدها يلزم اشتراك نشط أو رمز تفعيل لمواصلة الاستعمال.
                   </p>
                 </div>
               </>

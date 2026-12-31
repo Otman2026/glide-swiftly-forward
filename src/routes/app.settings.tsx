@@ -10,6 +10,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { resolveAssetUrl } from "@/lib/company";
+import { BiometricSettingsCard } from "@/components/biometric-lock";
 
 export const Route = createFileRoute("/app/settings")({
   component: SettingsPage,
@@ -323,6 +324,7 @@ function SettingsPage() {
 
         {/* Account */}
         <TabsContent value="account" className="mt-4 grid gap-6 lg:grid-cols-2">
+          <BiometricSettingsCard />
           <form onSubmit={saveProfile} className="rounded-2xl border border-border bg-card p-6">
             <div className="mb-4 flex items-center gap-3">
               <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-accent/10 text-accent"><User className="h-5 w-5" /></div>

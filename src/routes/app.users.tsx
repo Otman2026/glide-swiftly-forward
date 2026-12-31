@@ -10,7 +10,9 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
-import { sendPasswordReset } from "@/lib/admin.functions";
+import {
+  assignTenantRole, linkUserParty, removeTenantRole, sendPasswordReset, setUserDisabled,
+} from "@/lib/admin.functions";
 import { ExportBar } from "@/components/export-bar";
 import { SearchInput } from "@/components/search-input";
 
@@ -51,6 +53,10 @@ function UsersPage() {
   const [linking, setLinking] = useState<Member | null>(null);
   const [linkForm, setLinkForm] = useState({ customer_id: "", driver_id: "" });
   const [q, setQ] = useState("");
+  const [meId, setMeId] = useState<string | null>(null);
+  // Only the system owner or this company's admin may grant/disable/link.
+  // The server functions re-verify this on every call; hiding here is UX.
+  const [canManage, setCanManage] = useState(false);
 
   const filtered = useMemo(() => {
     const s = q.trim().toLowerCase();
@@ -64,9 +70,17 @@ function UsersPage() {
     setLoading(true);
     const { data: u } = await supabase.auth.getUser();
     if (!u.user) return;
+    setMeId(u.user.id);
     const { data: myProfile } = await supabase.from("profiles").select("tenant_id").eq("id", u.user.id).maybeSingle();
     const tid = myProfile?.tenant_id ?? null;
     setTenantId(tid);
+    const [{ data: sys }, { data: myRoles }] = await Promise.all([
+      supabase.rpc("is_system_owner", { _user_id: u.user.id }),
+      supabase.from("user_roles").select("role,tenant_id").eq("user_id", u.user.id),
+    ]);
+    setCanManage(
+      !!sys || (myRoles ?? []).some((r: any) => r.tenant_id === tid && r.role === "company_admin"),
+    );
     if (!tid) { setLoading(false); return; }
 
     const { data: profiles } = await supabase
@@ -108,46 +122,54 @@ function UsersPage() {
 
   async function saveLink() {
     if (!linking) return;
-    const { error } = await supabase.from("profiles").update({
-      customer_id: linkForm.customer_id || null,
-      driver_id: linkForm.driver_id || null,
-    }).eq("id", linking.user_id);
-    if (error) return toast.error(error.message);
-    toast.success("تم الحفظ");
-    setLinking(null);
-    load();
+    try {
+      await linkUserParty({
+        data: {
+          targetUserId: linking.user_id,
+          customerId: linkForm.customer_id || null,
+          driverId: linkForm.driver_id || null,
+          tenantId,
+        },
+      });
+      toast.success("تم الحفظ");
+      setLinking(null);
+      load();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "تعذّر الحفظ");
+    }
   }
 
   const assignRole = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!tenantId) return;
     setSaving(true);
-    const { data: prof, error: perr } = await supabase
-      .from("profiles").select("id").eq("email", form.email.trim()).maybeSingle();
-    if (perr || !prof) {
-      toast.error("لم يتم العثور على مستخدم بهذا البريد. يجب أن يسجل حساباً أولاً.");
+    try {
+      // Server verifies: caller is owner/company admin, role is grantable
+      // (never system_owner), target is not in another company, plan limit
+      // and subscription state allow the addition.
+      await assignTenantRole({ data: { email: form.email.trim(), role: form.role, tenantId } });
+      toast.success("تم إسناد الدور");
+      setOpen(false);
+      setForm({ email: "", role: "receptionist" });
+      load();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "تعذّر إسناد الدور");
+    } finally {
       setSaving(false);
-      return;
     }
-    const { error } = await supabase.from("user_roles").insert({
-      user_id: prof.id, tenant_id: tenantId, role: form.role as any,
-    });
-    setSaving(false);
-    if (error) { toast.error(error.message); return; }
-    await supabase.from("profiles").update({ tenant_id: tenantId }).eq("id", prof.id);
-    toast.success("تم إسناد الدور");
-    setOpen(false);
-    setForm({ email: "", role: "receptionist" });
-    load();
   };
 
   const removeRole = async (userId: string, role: string) => {
     if (!tenantId) return;
+    if (role === "system_owner") return toast.error("دور مالك النظام لا يمكن إزالته من هنا.");
     if (!confirm(`إزالة دور "${ROLES.find(r => r.key === role)?.label ?? role}"؟`)) return;
-    const { error } = await supabase.from("user_roles").delete()
-      .eq("user_id", userId).eq("tenant_id", tenantId).eq("role", role as any);
-    if (error) toast.error(error.message);
-    else { toast.success("تمت الإزالة"); load(); }
+    try {
+      await removeTenantRole({ data: { targetUserId: userId, role, tenantId } });
+      toast.success("تمت الإزالة");
+      load();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "تعذّرت الإزالة");
+    }
   };
 
   const toggleDisabled = async (m: Member) => {
@@ -157,13 +179,15 @@ function UsersPage() {
       reason = prompt("سبب التعطيل (اختياري):");
       if (reason === null) return;
     } else if (!confirm(`إعادة تفعيل ${m.full_name ?? m.email}؟`)) return;
-    const { error } = await supabase.from("profiles").update({
-      disabled_at: isDisabled ? null : new Date().toISOString(),
-      disabled_reason: isDisabled ? null : (reason || null),
-    }).eq("id", m.user_id);
-    if (error) return toast.error(error.message);
-    toast.success(isDisabled ? "تم التفعيل" : "تم التعطيل");
-    load();
+    try {
+      await setUserDisabled({
+        data: { targetUserId: m.user_id, disabled: !isDisabled, reason, tenantId },
+      });
+      toast.success(isDisabled ? "تم التفعيل" : "تم التعطيل");
+      load();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "تعذّر التنفيذ");
+    }
   };
 
 
@@ -186,6 +210,7 @@ function UsersPage() {
                 { key: "roles_text", label: "الأدوار" },
               ]}
             />
+            {canManage && (
             <Dialog open={open} onOpenChange={setOpen}>
               <DialogTrigger asChild>
                 <Button className="gap-2 bg-accent text-accent-foreground hover:bg-accent/90">
@@ -213,9 +238,17 @@ function UsersPage() {
                 </form>
               </DialogContent>
             </Dialog>
+            )}
           </div>
         }
       />
+
+      {!loading && !canManage && (
+        <div className="mb-4 rounded-xl border border-border bg-muted/30 p-4 text-sm text-muted-foreground">
+          العرض فقط: منح الأدوار والتعطيل والربط لمدير الشركة أو مالك النظام وحده،
+          وكل حساب يعمل داخل شركته فقط. دور مالك النظام لا يُمنح من هنا أبدًا.
+        </div>
+      )}
 
       {loading ? (
         <div className="flex items-center justify-center py-16"><Loader2 className="h-6 w-6 animate-spin text-accent" /></div>
@@ -261,10 +294,12 @@ function UsersPage() {
                           const meta = ROLES.find(x => x.key === r);
                           return (
                             <span key={r} className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-semibold ${meta?.color ?? "bg-muted"}`}>
-                              <Shield className="h-3 w-3" /> {meta?.label ?? r}
-                              <button onClick={() => removeRole(m.user_id, r)} className="mr-1 hover:text-destructive">
-                                <Trash2 className="h-3 w-3" />
-                              </button>
+                              <Shield className="h-3 w-3" /> {r === "system_owner" ? "مالك النظام" : (meta?.label ?? r)}
+                              {canManage && r !== "system_owner" && m.user_id !== meId && (
+                                <button onClick={() => removeRole(m.user_id, r)} className="mr-1 hover:text-destructive" aria-label="إزالة الدور">
+                                  <Trash2 className="h-3 w-3" />
+                                </button>
+                              )}
                             </span>
                           );
                         })}
@@ -278,6 +313,9 @@ function UsersPage() {
                       </div>
                     </td>
                     <td className="p-4">
+                      {!canManage || m.user_id === meId || m.roles.includes("system_owner") ? (
+                        <span className="text-xs text-muted-foreground">—</span>
+                      ) : (
                       <div className="flex flex-wrap gap-2">
                         <Button size="sm" variant="outline" onClick={() => openLink(m)}>ربط</Button>
                         <Button
@@ -303,6 +341,7 @@ function UsersPage() {
                           {disabled ? <><CheckCircle2 className="h-3 w-3" /> تفعيل</> : <><Ban className="h-3 w-3" /> تعطيل</>}
                         </Button>
                       </div>
+                      )}
                     </td>
                   </tr>
                 );

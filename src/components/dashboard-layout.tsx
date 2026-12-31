@@ -3,6 +3,8 @@ import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { ReadOnlyBanner } from "@/components/read-only-banner";
+import { InstallAppButton } from "@/components/install-app-button";
+import { lockBiometric } from "@/lib/biometric";
 import {
   LayoutDashboard,
   Users,
@@ -217,6 +219,7 @@ export function DashboardLayout() {
   }, [pathname]);
 
   const handleSignOut = async () => {
+    lockBiometric(); // explicit sign-out locks the local fingerprint gate again
     await supabase.auth.signOut();
     toast.success("تم تسجيل الخروج");
     navigate({ to: "/auth" });
@@ -387,6 +390,7 @@ export function DashboardLayout() {
             </div>
           </div>
           <div className="flex items-center gap-2">
+            <InstallAppButton />
             {subscriptionLabel && (
               <Link
                 to="/app/billing"

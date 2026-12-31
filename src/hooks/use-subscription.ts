@@ -69,6 +69,8 @@ export function useSubscription(): SubscriptionInfo {
       const expired =
         sub.status === "expired" ||
         sub.status === "canceled" ||
+        sub.status === "cancelled" ||
+        sub.status === "suspended" ||
         (end !== null && end.getTime() < now.getTime());
       setInfo({
         loading: false,
