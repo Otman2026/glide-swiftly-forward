@@ -5,6 +5,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { ReadOnlyBanner } from "@/components/read-only-banner";
 import { InstallAppButton } from "@/components/install-app-button";
 import { lockBiometric } from "@/lib/biometric";
+import { canSeeRoute, type MatrixOverride } from "@/lib/permissions";
 import {
   LayoutDashboard,
   Users,
@@ -135,6 +136,8 @@ export function DashboardLayout() {
   const [isSysOwner, setIsSysOwner] = useState(false);
   const [canEditBrand, setCanEditBrand] = useState(false);
   const [tenantId, setTenantId] = useState<string | null>(null);
+  const [myRoles, setMyRoles] = useState<string[]>([]);
+  const [matrixOverrides, setMatrixOverrides] = useState<MatrixOverride[]>([]);
   const [brandName, setBrandName] = useState<string>(() =>
     (typeof window !== "undefined" && localStorage.getItem("brand_name")) || "SAIFO"
   );
@@ -177,6 +180,14 @@ export function DashboardLayout() {
         status: null,
         ends_at: null,
       };
+      if (u.user && profile?.tenant_id) {
+        const [{ data: roleRows }, { data: permRows }] = await Promise.all([
+          supabase.from("user_roles").select("role").eq("user_id", u.user.id).eq("tenant_id", profile.tenant_id),
+          supabase.from("tenant_role_permissions").select("role,module,level").eq("tenant_id", profile.tenant_id),
+        ]);
+        setMyRoles((roleRows ?? []).map((r: any) => r.role));
+        setMatrixOverrides((permRows ?? []) as MatrixOverride[]);
+      }
       if (profile?.tenant_id) {
         setTenantId(profile.tenant_id);
         const [{ data: t }, { data: sub }] = await Promise.all([
@@ -309,7 +320,12 @@ export function DashboardLayout() {
         </div>
 
         <nav className="flex-1 overflow-y-auto px-3 py-4">
-          {NAV.filter((g) => g.title !== "إدارة النظام" || isSysOwner).map((group) => (
+          {NAV.map((g) => ({
+            ...g,
+            items: g.items.filter((item) =>
+              canSeeRoute({ route: item.to, plan: me.plan, roles: myRoles, overrides: matrixOverrides, isSystemOwner: isSysOwner }),
+            ),
+          })).filter((g) => g.items.length > 0).map((group) => (
             <div key={group.title} className="mb-6">
               <div className="mb-2 px-3 text-[10px] font-bold uppercase tracking-widest text-sidebar-foreground/50">
                 {group.title}

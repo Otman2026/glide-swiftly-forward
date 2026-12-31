@@ -5,6 +5,7 @@ import { Shield, Loader2, Check, X, Users as UsersIcon, Save } from "lucide-reac
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
 import { invalidatePermissionsCache } from "@/hooks/use-permission";
+import { clampToPlan, planCeiling } from "@/lib/permissions";
 
 export const Route = createFileRoute("/app/roles")({ component: RolesPage });
 
@@ -69,6 +70,10 @@ function RolesPage() {
   const [loading, setLoading] = useState(true);
   const [tenantId, setTenantId] = useState<string | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
+  const [isOwner, setIsOwner] = useState(false);
+  const [tenants, setTenants] = useState<Array<{ id: string; name: string }>>([]);
+  const [plan, setPlan] = useState<string | null>(null);
+  const [subInfo, setSubInfo] = useState<string>("");
   const [overrides, setOverrides] = useState<Record<string, Level>>({}); // key: `${module}::${role}`
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -87,30 +92,55 @@ function RolesPage() {
     return m;
   }, [overrides]);
 
+  const loadTenant = async (tid: string, uid: string) => {
+    setLoading(true);
+    setTenantId(tid);
+    const [{ data: rolesRows, error }, { data: adminRow }, { data: perms }, { data: sub }] = await Promise.all([
+      supabase.from("user_roles").select("role").eq("tenant_id", tid),
+      supabase.from("user_roles").select("role")
+        .eq("tenant_id", tid).eq("user_id", uid).eq("role", "company_admin").maybeSingle(),
+      supabase.from("tenant_role_permissions").select("role,module,level").eq("tenant_id", tid),
+      supabase.from("subscriptions").select("plan,status,ends_at,max_users")
+        .eq("tenant_id", tid).order("created_at", { ascending: false }).limit(1).maybeSingle(),
+    ]);
+    if (error) toast.error(error.message);
+    setIsAdmin(!!adminRow);
+    const map: Record<string, number> = {};
+    (rolesRows ?? []).forEach((r) => { map[r.role] = (map[r.role] ?? 0) + 1; });
+    setCounts(map);
+    const ov: Record<string, Level> = {};
+    (perms ?? []).forEach((p: any) => { ov[`${p.module}::${p.role}`] = p.level as Level; });
+    setOverrides(ov);
+    setDirty(false);
+    setPlan(sub?.plan ?? null);
+    setSubInfo(sub
+      ? `الباقة: ${sub.plan} — الحالة: ${sub.status}${sub.ends_at ? ` — تنتهي: ${new Date(sub.ends_at).toLocaleDateString("ar")}` : ""}${sub.max_users ? ` — حد المستخدمين: ${sub.max_users}` : ""}`
+      : "لا اشتراك مسجل لهذه الشركة");
+    setLoading(false);
+  };
+
   useEffect(() => {
     (async () => {
       const { data: u } = await supabase.auth.getUser();
       if (!u.user) { setLoading(false); return; }
-      const { data: prof } = await supabase.from("profiles").select("tenant_id").eq("id", u.user.id).maybeSingle();
-      if (!prof?.tenant_id) { setLoading(false); return; }
-      setTenantId(prof.tenant_id);
-
-      const [{ data: rolesRows, error }, { data: adminRow }, { data: perms }] = await Promise.all([
-        supabase.from("user_roles").select("role").eq("tenant_id", prof.tenant_id),
-        supabase.from("user_roles").select("role")
-          .eq("tenant_id", prof.tenant_id).eq("user_id", u.user.id).eq("role", "company_admin").maybeSingle(),
-        supabase.from("tenant_role_permissions").select("role,module,level").eq("tenant_id", prof.tenant_id),
+      const [{ data: prof }, { data: sys }] = await Promise.all([
+        supabase.from("profiles").select("tenant_id").eq("id", u.user.id).maybeSingle(),
+        supabase.rpc("is_system_owner", { _user_id: u.user.id }),
       ]);
-      if (error) toast.error(error.message);
-      setIsAdmin(!!adminRow);
-      const map: Record<string, number> = {};
-      (rolesRows ?? []).forEach((r) => { map[r.role] = (map[r.role] ?? 0) + 1; });
-      setCounts(map);
-      const ov: Record<string, Level> = {};
-      (perms ?? []).forEach((p: any) => { ov[`${p.module}::${p.role}`] = p.level as Level; });
-      setOverrides(ov);
-      setLoading(false);
+      setIsOwner(!!sys);
+      if (sys) {
+        // System owner controls every account's matrix by plan/subscription.
+        const { data: ts } = await supabase.from("tenants").select("id,name").order("name");
+        setTenants((ts ?? []) as Array<{ id: string; name: string }>);
+        const first = prof?.tenant_id ?? ts?.[0]?.id;
+        if (first) { await loadTenant(first, u.user.id); return; }
+        setLoading(false);
+        return;
+      }
+      if (!prof?.tenant_id) { setLoading(false); return; }
+      await loadTenant(prof.tenant_id, u.user.id);
     })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const setCell = (module: string, role: RoleKey, level: Level) => {
@@ -120,7 +150,7 @@ function RolesPage() {
 
   const save = async () => {
     if (!tenantId) return;
-    if (!isAdmin) return toast.error("غير مصرح: مدير الشركة فقط يمكنه تعديل مصفوفة الصلاحيات داخل شركته.");
+    if (!isAdmin && !isOwner) return toast.error("غير مصرح: مالك النظام أو مدير الشركة فقط يمكنه تعديل مصفوفة الصلاحيات.");
     setSaving(true);
     // system_owner never appears in the matrix and is never written here;
     // its permissions are not grantable or editable by anyone in the UI.
@@ -128,7 +158,7 @@ function RolesPage() {
       .filter(([k]) => !k.endsWith("::system_owner"))
       .map(([k, level]) => {
         const [module, role] = k.split("::");
-        return { tenant_id: tenantId, module, role: role as RoleKey, level };
+        return { tenant_id: tenantId, module, role: role as RoleKey, level: clampToPlan(plan, module, level) };
       });
     const { error } = await supabase
       .from("tenant_role_permissions")
@@ -144,11 +174,11 @@ function RolesPage() {
     <>
       <PageHeader
         title="الأدوار والصلاحيات الدقيقة"
-        subtitle="مصفوفة قابلة للتخصيص لكل شركة — عيّن مستوى الوصول لكل دور على كل وحدة"
+        subtitle={isOwner ? "تحكّم مالك النظام: مصفوفة كل حساب حسب باقته واشتراكه — اختر الشركة وعدّل بمفاتيح الفتح والقفل ثم احفظ" : "مصفوفة شركتك داخل حدود باقتك — عيّن مستوى الوصول لكل دور على كل وحدة"}
 
         action={
           <div className="flex items-center gap-2">
-            {isAdmin && dirty && (
+            {(isAdmin || isOwner) && dirty && (
               <button
                 onClick={save}
                 disabled={saving}
@@ -173,6 +203,26 @@ function RolesPage() {
         <div className="flex justify-center py-16"><Loader2 className="h-6 w-6 animate-spin text-accent" /></div>
       ) : (
         <>
+          <div className="mb-4 flex flex-wrap items-center gap-3 rounded-2xl border-2 border-accent/30 bg-card p-4">
+            {isOwner && (
+              <label className="flex items-center gap-2 text-sm font-bold">
+                الشركة:
+                <select
+                  value={tenantId ?? ""}
+                  onChange={async (e) => {
+                    const { data: u } = await supabase.auth.getUser();
+                    if (u.user) loadTenant(e.target.value, u.user.id);
+                  }}
+                  className="h-10 rounded-lg border border-border bg-background px-3 text-sm font-semibold"
+                >
+                  {tenants.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+                </select>
+              </label>
+            )}
+            <span className="text-sm font-semibold text-muted-foreground">{subInfo}</span>
+            <span className="text-xs text-muted-foreground">سقف الباقة يحدّ كل خلية تلقائيًا؛ لا حساب يتجاوز دوره أو باقته أو شركته، ودور مالك النظام لا يُمنح أبدًا.</span>
+          </div>
+
           {/* بطاقات الأدوار */}
           <div className="mb-6 grid gap-3 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
             {ROLES.map((r) => (
@@ -194,10 +244,10 @@ function RolesPage() {
           {/* مصفوفة الصلاحيات القابلة للتخصيص */}
           <div className="rounded-2xl border border-border bg-card overflow-x-auto">
             <div className="border-b border-border p-4">
-              <h2 className="text-sm font-bold">مصفوفة الصلاحيات {isAdmin ? "— قابلة للتعديل" : "— للعرض فقط"}</h2>
+              <h2 className="text-sm font-bold">مصفوفة الصلاحيات {isAdmin || isOwner ? "— قابلة للتعديل بمفاتيح الفتح والقفل" : "— للعرض فقط"}</h2>
               <p className="mt-1 text-xs text-muted-foreground">
                 كامل = قراءة/كتابة/حذف · كتابة = إضافة وتعديل · قراءة = عرض فقط · بدون = لا وصول
-                {isAdmin && " · اضغط على الخلية لتغيير المستوى ثم احفظ."}
+                {(isAdmin || isOwner) && " · اضغط على الخلية لتغيير المستوى ثم «حفظ التغييرات»."}
               </p>
             </div>
             <table className="w-full text-xs">
@@ -217,7 +267,7 @@ function RolesPage() {
                       const lvl = effective[`${row.module}::${r.key}`] ?? "none";
                       const cap = LEVEL_TO_CAP[lvl];
                       const meta = CAP_META[cap];
-                      if (!isAdmin) {
+                      if (!isAdmin && !isOwner) {
                         return (
                           <td key={r.key} className="p-3 text-center">
                             {cap === "-" ? (
@@ -237,10 +287,10 @@ function RolesPage() {
                             onChange={(e) => setCell(row.module, r.key, e.target.value as Level)}
                             className={`rounded-md border border-border bg-background px-2 py-1 text-[11px] font-bold ${meta.cls}`}
                           >
-                            <option value="none">— بدون —</option>
-                            <option value="read">قراءة</option>
-                            <option value="write">كتابة</option>
-                            <option value="full">كامل</option>
+                            <option value="none">🔒 بدون</option>
+                            <option value="read">عرض</option>
+                            <option value="write" disabled={planCeiling(plan, row.module) === "read"}>إضافة وتعديل</option>
+                            <option value="full" disabled={planCeiling(plan, row.module) !== "full"}>🔓 كامل</option>
                           </select>
                         </td>
                       );
@@ -252,8 +302,8 @@ function RolesPage() {
           </div>
 
           <p className="mt-4 text-xs text-muted-foreground">
-            تنبيه: المصفوفة محفوظة كإعداد، وإنفاذها الكامل في قاعدة البيانات مرحلة قادمة بعد نسخة احتياطية؛ العزل الحالي بين الشركات عبر RLS.
-            مدير الشركة يتجاوز كل القيود. لإسناد أو إزالة دور من مستخدم استخدم صفحة{" "}
+            تنبيه: المصفوفة تنعكس فورًا على قائمة الأقسام لكل دور داخل شركته وباقته، وإنفاذها الصفّي الكامل في قاعدة البيانات مرحلة قادمة بعد نسخة احتياطية قابلة للاستعادة؛ العزل الحالي بين الشركات عبر RLS.
+            مالك النظام وحده يتحكم في مصفوفات كل الحسابات، ومدير الشركة داخل شركته فقط دون تجاوز سقف باقته. لإسناد أو إزالة دور من مستخدم استخدم صفحة{" "}
             <Link to="/app/users" className="text-accent underline">المستخدمين</Link>.
           </p>
         </>
