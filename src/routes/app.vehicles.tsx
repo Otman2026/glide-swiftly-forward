@@ -11,7 +11,8 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
-import { fetchOwnTenantId } from "@/lib/company";
+import { fetchOwnTenantId, fetchOwnAccountState, createAndLinkOwnCompany } from "@/lib/company";
+import { describeSaveError, type SaveErrorInfo } from "@/lib/save-error";
 import { DocumentsDialog } from "@/components/documents-dialog";
 import { exportToCSV } from "@/lib/csv";
 import { printHTML, esc } from "@/lib/print";
@@ -41,16 +42,6 @@ const STATUS_COLOR: Record<Vehicle["status"], string> = {
   out_of_service: "bg-destructive/10 text-destructive",
 };
 
-/** Translate save failures into a clear Arabic reason the user can act on. */
-function vehicleErrorArabic(message: string): string {
-  const m = message.toLowerCase();
-  if (m.includes("duplicate") || m.includes("unique")) return "لوحة الترقيم مسجلة من قبل — غيّر اللوحة أو عدّل المركبة الموجودة";
-  if (m.includes("row-level security") || m.includes("permission") || m.includes("policy"))
-    return "صلاحيتك لا تسمح بإضافة مركبة في هذه الشركة — اطلب من مدير الشركة أو مالك النظام منحك صلاحية الأسطول";
-  if (m.includes("foreign key") || m.includes("tenant")) return "حسابك غير مرتبط بشركة صحيحة — تواصل مع مالك النظام لربط حسابك";
-  if (m.includes("check") || m.includes("invalid")) return "قيمة غير مقبولة في النموذج — راجع اللوحة والسنة والحمولة ثم احفظ";
-  return `تعذّر حفظ المركبة: ${message}`;
-}
 
 const emptyForm = { plate_number: "", brand: "", model: "", year: "", type: "شاحنة", capacity_tons: "", status: "available" };
 
@@ -63,6 +54,16 @@ function VehiclesPage() {
   const [open, setOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<SaveErrorInfo | null>(null);
+  const [account, setAccount] = useState<{ tenantId: string | null; isSystemOwner: boolean } | null>(null);
+  const [companyName, setCompanyName] = useState("SAIFO TRANSPORT");
+  const [creatingCompany, setCreatingCompany] = useState(false);
+  const showSaveError = (error: unknown) => {
+    const info = describeSaveError(error as never, "المركبة");
+    setSaveError(info);
+    toast.error(`${info.arabic} (رمز: ${info.code})`);
+  };
+  useEffect(() => { fetchOwnAccountState().then(setAccount).catch(() => {}); }, []);
   const [form, setForm] = useState(emptyForm);
 
   const [docsFor, setDocsFor] = useState<Vehicle | null>(null);
@@ -79,7 +80,7 @@ function VehiclesPage() {
   };
   useEffect(() => { load(); }, []);
 
-  const openCreate = () => { setEditingId(null); setForm(emptyForm); setOpen(true); };
+  const openCreate = () => { setEditingId(null); setForm(emptyForm); setSaveError(null); setOpen(true); };
   const openEdit = (v: Vehicle) => {
     setEditingId(v.id);
     setForm({
@@ -110,14 +111,14 @@ function VehiclesPage() {
     if (editingId) {
       const { error } = await supabase.from("vehicles").update(payload).eq("id", editingId);
       setSaving(false);
-      if (error) return toast.error(vehicleErrorArabic(error.message));
+      if (error) return showSaveError(error);
       toast.success("تم التحديث");
     } else {
       const profile = { tenant_id: await fetchOwnTenantId() };
-      if (!profile?.tenant_id) { toast.error("حسابك غير مرتبط بشركة بعد — تواصل مع مالك النظام لربط حسابك ثم أعد المحاولة"); setSaving(false); return; }
+      if (!profile?.tenant_id) { showSaveError("no-tenant"); setSaving(false); return; }
       const { error } = await supabase.from("vehicles").insert({ ...payload, tenant_id: profile.tenant_id });
       setSaving(false);
-      if (error) return toast.error(vehicleErrorArabic(error.message));
+      if (error) return showSaveError(error);
       toast.success("تمت إضافة المركبة — ستجدها في القائمة ويمكن ربطها بجهاز GPS");
     }
     setOpen(false); load();
@@ -183,6 +184,31 @@ function VehiclesPage() {
           </div>
         }
       />
+
+      {account && !account.tenantId && (
+        <div className="mb-4 rounded-2xl border border-warning/40 bg-warning/10 p-4" dir="rtl">
+          <p className="font-bold">حسابك غير مرتبط بشركة بعد — لذلك لا يُحفظ أي سجل (رمز: TENANT-01)</p>
+          {account.isSystemOwner ? (
+            <div className="mt-3 flex flex-wrap gap-2">
+              <Input className="max-w-xs bg-card" value={companyName} onChange={(e) => setCompanyName(e.target.value)} placeholder="اسم شركتك" />
+              <Button disabled={creatingCompany} onClick={async () => {
+                setCreatingCompany(true);
+                try {
+                  const tid = await createAndLinkOwnCompany(companyName);
+                  setAccount({ tenantId: tid, isSystemOwner: true });
+                  toast.success("تم إنشاء شركتك وربط حسابك بها — الآن أضف المركبة واحفظ");
+                  load();
+                } catch (e) { showSaveError(e); }
+                setCreatingCompany(false);
+              }} className="gap-2 bg-accent text-accent-foreground hover:bg-accent/90">
+                {creatingCompany && <Loader2 className="h-4 w-4 animate-spin" />} إنشاء شركتي وربط حسابي بها
+              </Button>
+            </div>
+          ) : (
+            <p className="mt-1 text-sm">اطلب من مالك النظام أو مدير شركتك ربط حسابك بشركة، ثم حدّث الصفحة.</p>
+          )}
+        </div>
+      )}
 
       <div className="mb-4 flex flex-wrap gap-3 items-center">
         <div className="relative flex-1 min-w-[240px] max-w-md">
@@ -281,6 +307,14 @@ function VehiclesPage() {
                 </SelectContent>
               </Select>
             </div>
+            {saveError && (
+              <div className="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm" dir="rtl">
+                <p className="font-semibold text-destructive">{saveError.arabic}</p>
+                <p className="mt-1 flex items-center gap-2">رمز الخطأ: <span dir="ltr" className="font-mono font-bold">{saveError.code}</span>
+                  <Button type="button" variant="outline" size="sm" onClick={() => { navigator.clipboard?.writeText(`${saveError.code} — ${saveError.arabic}`); toast.success("نُسخ رمز الخطأ وسببه"); }}>نسخ الرمز والسبب</Button>
+                </p>
+              </div>
+            )}
             <DialogFooter>
               <Button type="submit" disabled={saving} className="gap-2 bg-accent text-accent-foreground hover:bg-accent/90">
                 {saving && <Loader2 className="h-4 w-4 animate-spin" />} حفظ
