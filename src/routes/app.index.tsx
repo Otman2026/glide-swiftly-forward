@@ -5,7 +5,7 @@ import { StatCard } from "@/components/stat-card";
 import {
   Truck, Package, ClipboardList, Users, FileText, UserCog,
   Loader2, Route as RouteIcon, Warehouse,
-  Wallet, Receipt, Bell, AlertTriangle, TrendingUp, TrendingDown, HandCoins, CircleDollarSign,
+  Wallet, Receipt, Bell, AlertTriangle, TrendingUp, TrendingDown, HandCoins, CircleDollarSign, Satellite,
 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import {
@@ -24,6 +24,7 @@ type Stats = {
   drivers: number; orders: number; shipments: number; trips: number; warehouses: number;
   revenue: number; collected: number; receivable: number; expenses: number;
   unpaidInvoices: number; paidInvoices: number;
+  gpsTotal: number; gpsLive: number; gpsLastSync: string | null; gpsLinked: boolean;
   series: ReturnType<typeof monthlySeries>;
   categories: Array<[string, number]>;
 };
@@ -43,7 +44,7 @@ function DashboardHome() {
   useEffect(() => {
     (async () => {
       const opts = { count: "exact" as const, head: true };
-      const [c, ct, v, va, d, o, sh, tr, wh, orders, invoices, expenses, fuel, maint, incidents, notif] =
+      const [c, ct, v, va, d, o, sh, tr, wh, orders, invoices, expenses, fuel, maint, incidents, notif, gps, gpsCfg] =
         await Promise.all([
           supabase.from("customers").select("*", opts).is("archived_at", null),
           supabase.from("contracts").select("*", opts),
@@ -61,6 +62,8 @@ function DashboardHome() {
           supabase.from("maintenance_records").select("cost,status,completed_date,created_at"),
           supabase.from("incidents").select("repair_cost"),
           supabase.from("notifications").select("id,title,message,severity,created_at,link").order("created_at", { ascending: false }).limit(5),
+          supabase.from("gps_devices").select("last_seen_at").is("archived_at", null),
+          supabase.from("traccar_configs").select("enabled,last_sync_at").maybeSingle(),
         ]);
       const firstError = [orders, invoices, expenses, fuel, maint].find((r) => r.error)?.error;
       if (firstError) setError(firstError.message);
@@ -82,6 +85,10 @@ function DashboardHome() {
         paidInvoices: inv.filter((i) => !i.archived_at && i.status === "paid").length,
         series: monthlySeries(orders.data as never, expenses.data as never, fuel.data as never, maint.data as never),
         categories: expenseByCategory(expenses.data as never, cost.fuel, cost.maintenance),
+        gpsTotal: (gps.data ?? []).length,
+        gpsLive: (gps.data ?? []).filter((g) => g.last_seen_at && Date.now() - new Date(g.last_seen_at).getTime() <= 15 * 60 * 1000).length,
+        gpsLastSync: gpsCfg.data?.last_sync_at ?? null,
+        gpsLinked: !!gpsCfg.data?.enabled,
       });
       setNotifs(notif.data ?? []);
     })();
@@ -111,6 +118,7 @@ function DashboardHome() {
             <StatCard label="فواتير غير مؤداة" value={stats.unpaidInvoices} icon={AlertTriangle} tone="warning" to="/app/invoices" hint={`مؤداة: ${stats.paidInvoices}`} />
             <StatCard label="المركبات المتاحة" value={`${stats.vehiclesAvailable} / ${stats.vehicles}`} icon={Truck} tone="brand" to="/app/vehicles" hint="متاحة من الأسطول" />
             <StatCard label="الرحلات" value={stats.trips} icon={RouteIcon} tone="info" to="/app/trips" />
+            <StatCard label="تتبع GPS الحي" value={`${stats.gpsLive} / ${stats.gpsTotal}`} icon={Satellite} tone={stats.gpsLinked ? "success" : "warning"} to="/app/tracking" hint={stats.gpsLinked ? (stats.gpsLastSync ? `آخر مزامنة: ${new Date(stats.gpsLastSync).toLocaleString("ar")}` : "مربوط — زامِن من التتبع الحي") : "غير مربوط — خطوات الربط في التتبع الحي"} />
           </div>
 
           <div className="mb-6 grid gap-4 lg:grid-cols-3">

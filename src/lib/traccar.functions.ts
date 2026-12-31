@@ -1,5 +1,14 @@
 import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
+import {
+  buildDeviceIndex,
+  matchPositionDevice,
+  statusForFix,
+  isNewerFix,
+  traccarUrlError,
+  type LocalGpsDevice,
+  type RemoteTraccarDevice,
+} from "./traccar-match";
 
 type TraccarPosition = {
   deviceId: number;
@@ -9,6 +18,28 @@ type TraccarPosition = {
   course: number;
   fixTime: string;
 };
+
+function authHeaders(username?: string | null, password?: string | null) {
+  const headers: Record<string, string> = { Accept: "application/json" };
+  if (username) headers.Authorization = `Basic ${btoa(`${username}:${password ?? ""}`)}`;
+  return headers;
+}
+
+async function traccarGet<T>(
+  baseUrl: string,
+  path: string,
+  headers: Record<string, string>,
+): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(`${baseUrl}${path}`, { headers, signal: AbortSignal.timeout(10000) });
+  } catch {
+    throw new Error("تعذّر الاتصال بخادم Traccar — تحقق من العنوان والشبكة");
+  }
+  if (!res.ok)
+    throw new Error(`رفض خادم Traccar الطلب (HTTP ${res.status}) — تحقق من بيانات الدخول`);
+  return (await res.json()) as T;
+}
 
 export const syncTraccarPositions = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
@@ -21,54 +52,68 @@ export const syncTraccarPositions = createServerFn({ method: "POST" })
       .eq("id", userId)
       .maybeSingle();
     const tenantId = profile?.tenant_id;
-    if (!tenantId) throw new Error("No tenant");
+    if (!tenantId) throw new Error("لا توجد شركة مرتبطة بحسابك");
 
     const { data: cfg } = await supabase
       .from("traccar_configs")
-      .select("*")
+      .select("base_url, username, password, enabled")
       .eq("tenant_id", tenantId)
       .maybeSingle();
-    if (!cfg || !cfg.enabled) throw new Error("Traccar غير مُفعّل لهذه الشركة");
-    if (!cfg.base_url) throw new Error("عنوان خادم Traccar مفقود");
+    if (!cfg || !cfg.enabled)
+      throw new Error("ربط Traccar غير مُفعّل — فعّله من أجهزة GPS ← إعدادات");
+    if (!cfg.base_url) throw new Error("عنوان خادم Traccar مفقود — أدخله من أجهزة GPS ← إعدادات");
+    const urlError = traccarUrlError(cfg.base_url);
+    if (urlError) throw new Error(urlError);
 
     const baseUrl = cfg.base_url.replace(/\/+$/, "");
-    const headers: Record<string, string> = { Accept: "application/json" };
-    if (cfg.username) {
-      const token = btoa(`${cfg.username}:${cfg.password ?? ""}`);
-      headers.Authorization = `Basic ${token}`;
-    }
+    const headers = authHeaders(cfg.username, cfg.password);
 
-    const res = await fetch(`${baseUrl}/api/positions`, { headers });
-    if (!res.ok) throw new Error(`Traccar HTTP ${res.status}`);
-    const positions = (await res.json()) as TraccarPosition[];
+    // Remote device list lets a locally typed uniqueId match positions that
+    // only carry the numeric deviceId (and the reverse).
+    const [remoteDevices, positions] = await Promise.all([
+      traccarGet<RemoteTraccarDevice[]>(baseUrl, "/api/devices", headers),
+      traccarGet<TraccarPosition[]>(baseUrl, "/api/positions", headers),
+    ]);
 
     const { data: devices } = await supabase
       .from("gps_devices")
-      .select("id, traccar_device_id, vehicle_id")
+      .select("id, traccar_device_id, vehicle_id, status, last_seen_at")
       .eq("tenant_id", tenantId)
+      .is("archived_at", null)
       .not("traccar_device_id", "is", null);
 
-    const byTraccarId = new Map<string, { id: string; vehicle_id: string | null }>();
-    (devices ?? []).forEach((d) => {
-      if (d.traccar_device_id) byTraccarId.set(String(d.traccar_device_id), d);
-    });
+    const index = buildDeviceIndex((devices ?? []) as LocalGpsDevice[], remoteDevices);
 
     let updated = 0;
     let inserted = 0;
+    let skipped = 0;
     for (const p of positions) {
-      const dev = byTraccarId.get(String(p.deviceId));
-      if (!dev) continue;
+      const dev = matchPositionDevice(index, remoteDevices, p.deviceId);
+      if (!dev) {
+        skipped++;
+        continue;
+      }
+      // Same or older fix: already recorded, never duplicate the track point.
+      if (!isNewerFix(p.fixTime, dev.last_seen_at)) {
+        skipped++;
+        continue;
+      }
       const speedKmh = Math.round(p.speed * 1.852 * 10) / 10;
 
-      await supabase
+      const { error: updError } = await supabase
         .from("gps_devices")
         .update({
           last_seen_at: p.fixTime,
           last_latitude: p.latitude,
           last_longitude: p.longitude,
-          status: "active",
+          status: statusForFix(p.fixTime, dev.status),
         })
         .eq("id", dev.id);
+      if (updError) {
+        skipped++;
+        continue;
+      }
+      dev.last_seen_at = p.fixTime;
       updated++;
 
       if (dev.vehicle_id) {
@@ -82,15 +127,23 @@ export const syncTraccarPositions = createServerFn({ method: "POST" })
           .maybeSingle();
 
         if (trip) {
-          const { error } = await supabase.from("trip_locations").insert({
-            trip_id: trip.id,
-            tenant_id: tenantId,
-            latitude: p.latitude,
-            longitude: p.longitude,
-            speed_kmh: speedKmh,
-            recorded_at: p.fixTime,
-          });
-          if (!error) inserted++;
+          const { data: existing } = await supabase
+            .from("trip_locations")
+            .select("id")
+            .eq("trip_id", trip.id)
+            .eq("recorded_at", p.fixTime)
+            .maybeSingle();
+          if (!existing) {
+            const { error } = await supabase.from("trip_locations").insert({
+              trip_id: trip.id,
+              tenant_id: tenantId,
+              latitude: p.latitude,
+              longitude: p.longitude,
+              speed_kmh: speedKmh,
+              recorded_at: p.fixTime,
+            });
+            if (!error) inserted++;
+          }
         }
       }
     }
@@ -100,25 +153,41 @@ export const syncTraccarPositions = createServerFn({ method: "POST" })
       .update({ last_sync_at: new Date().toISOString() })
       .eq("tenant_id", tenantId);
 
-    return { updated, inserted, total: positions.length };
+    return { updated, inserted, skipped, total: positions.length };
   });
 
 export const testTraccarConnection = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((data: unknown) => data as { base_url: string; username?: string; password?: string })
-  .handler(async ({ data }) => {
-    const parsed = new URL(data.base_url);
-    if (parsed.protocol !== "https:") throw new Error("يجب أن يكون عنوان Traccar عبر https");
-    if (/^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.|\[::1\])/.test(parsed.hostname)) {
-      throw new Error("عنوان داخلي غير مسموح");
-    }
+  .inputValidator(
+    (data: unknown) => data as { base_url: string; username?: string; password?: string },
+  )
+  .handler(async ({ data, context }) => {
+    const urlError = traccarUrlError(data.base_url);
+    if (urlError) throw new Error(urlError);
     const baseUrl = data.base_url.replace(/\/+$/, "");
-    const headers: Record<string, string> = { Accept: "application/json" };
-    if (data.username) {
-      headers.Authorization = `Basic ${btoa(`${data.username}:${data.password ?? ""}`)}`;
+
+    // An empty password field means "keep the stored one": it is read here on
+    // the server only and never sent to the browser.
+    let password = data.password;
+    if (!password && data.username) {
+      const { supabase, userId } = context;
+      const { data: profile } = await supabase
+        .from("profiles")
+        .select("tenant_id")
+        .eq("id", userId)
+        .maybeSingle();
+      if (profile?.tenant_id) {
+        const { data: cfg } = await supabase
+          .from("traccar_configs")
+          .select("password")
+          .eq("tenant_id", profile.tenant_id)
+          .maybeSingle();
+        password = cfg?.password ?? undefined;
+      }
     }
-    const res = await fetch(`${baseUrl}/api/devices`, { headers, signal: AbortSignal.timeout(10000) });
-    if (!res.ok) throw new Error(`فشل الاتصال (HTTP ${res.status})`);
-    const devices = (await res.json()) as Array<{ id: number; name: string; uniqueId: string; status: string }>;
+
+    const devices = await traccarGet<
+      Array<{ id: number; name: string; uniqueId: string; status: string }>
+    >(baseUrl, "/api/devices", authHeaders(data.username, password));
     return { count: devices.length, devices: devices.slice(0, 100) };
   });
