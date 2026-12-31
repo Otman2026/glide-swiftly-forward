@@ -10,6 +10,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
+import { fetchOwnTenantId } from "@/lib/company";
 import { ExportBar } from "@/components/export-bar";
 import { SearchInput } from "@/components/search-input";
 
@@ -83,7 +84,7 @@ function FuelPage() {
       if (error) return toast.error(error.message);
       toast.success("تم التحديث");
     } else {
-      const { data: profile } = await supabase.from("profiles").select("tenant_id").maybeSingle();
+      const profile = { tenant_id: await fetchOwnTenantId() };
       if (!profile?.tenant_id) { toast.error("لا توجد شركة"); setSaving(false); return; }
       const { error } = await supabase.from("fuel_logs").insert({ ...payload, tenant_id: profile.tenant_id });
       setSaving(false);

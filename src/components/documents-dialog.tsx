@@ -6,6 +6,7 @@ import { Label } from "@/components/ui/label";
 import { Loader2, Upload, Download, Trash2, FileText } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
+import { fetchOwnTenantId } from "@/lib/company";
 
 type Scope = "vehicle_id" | "driver_id" | "customer_id" | "trip_id" | "incident_id";
 
@@ -60,7 +61,7 @@ export function DocumentsDialog({
     if (!file) return toast.error("اختر ملفاً");
     if (!title.trim()) return toast.error("أدخل عنواناً");
     setUploading(true);
-    const { data: profile } = await supabase.from("profiles").select("tenant_id").maybeSingle();
+    const profile = { tenant_id: await fetchOwnTenantId() };
     if (!profile?.tenant_id) { toast.error("لا توجد شركة"); setUploading(false); return; }
     const { data: user } = await supabase.auth.getUser();
     const path = `${profile.tenant_id}/${scope}/${refId}/${Date.now()}-${file.name}`;

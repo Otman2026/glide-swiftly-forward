@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Fingerprint, KeyRound, Loader2, ShieldCheck, Trash2, Truck } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
+import { signOutAndGoToAuth } from "@/lib/sign-out";
 import { Button } from "@/components/ui/button";
 import {
   disableBiometric,
@@ -82,11 +83,7 @@ export function BiometricGate({ userId, children }: { userId: string; children: 
     setLocked(false);
   }, []);
 
-  const usePassword = async () => {
-    lockBiometric();
-    await supabase.auth.signOut();
-    window.location.href = "/auth";
-  };
+  const usePassword = () => { void signOutAndGoToAuth(); };
 
   if (!locked) return <>{children}</>;
 

@@ -13,6 +13,7 @@ import {
 } from "@/components/ui/select";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
+import { fetchOwnTenantId } from "@/lib/company";
 import { printHTML, esc } from "@/lib/print";
 import { ExportBar } from "@/components/export-bar";
 import { RoutePicker, type RouteValue } from "@/components/route-picker";
@@ -90,7 +91,7 @@ function OrdersPage() {
     e.preventDefault();
     if (!form.customer_id) return toast.error("اختر عميلاً");
     setSaving(true);
-    const { data: profile } = await supabase.from("profiles").select("tenant_id").maybeSingle();
+    const profile = { tenant_id: await fetchOwnTenantId() };
     if (!profile?.tenant_id) { toast.error("لا توجد شركة"); setSaving(false); return; }
     if (!form.origin_city || !form.destination_city) { toast.error("اختر مدينة الانطلاق والوصول"); setSaving(false); return; }
     const scope = scopeFor(form.origin_country, form.destination_country, form.origin_city, form.destination_city);

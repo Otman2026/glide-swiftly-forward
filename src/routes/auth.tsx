@@ -28,7 +28,10 @@ function AuthPage() {
   const [loading, setLoading] = useState(false);
 
   async function routeByProfile() {
-    const { data: p } = await supabase.from("profiles").select("customer_id, driver_id").maybeSingle();
+    const { data: { user } } = await supabase.auth.getUser();
+    const { data: p } = user
+      ? await supabase.from("profiles").select("customer_id, driver_id").eq("id", user.id).maybeSingle()
+      : { data: null };
     if (p?.customer_id) navigate({ to: "/portal" });
     else if (p?.driver_id) navigate({ to: "/driver" });
     else navigate({ to: "/app" });

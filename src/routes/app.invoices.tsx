@@ -24,6 +24,7 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
+import { fetchOwnTenantId } from "@/lib/company";
 import { ExportBar } from "@/components/export-bar";
 import { SearchInput, matchQuery } from "@/components/search-input";
 import { allocateInvoiceNumber, resolveAssetUrl, formatMoney, type CompanySettings } from "@/lib/company";
@@ -95,7 +96,7 @@ function InvoicesPage() {
 
   async function load() {
     setLoading(true);
-    const { data: profile } = await supabase.from("profiles").select("tenant_id").maybeSingle();
+    const profile = { tenant_id: await fetchOwnTenantId() };
     if (profile?.tenant_id) {
       const { data: t } = await supabase.from("tenants").select("*").eq("id", profile.tenant_id).maybeSingle();
       if (t) {

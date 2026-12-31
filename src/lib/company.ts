@@ -24,11 +24,24 @@ export type CompanySettings = {
   bank_details: string | null;
 };
 
+/**
+ * Fetch the signed-in user's own tenant id.
+ * Must filter by the user's id: RLS also exposes same-tenant profiles
+ * (and every profile to the system owner), so an unfiltered maybeSingle()
+ * fails with "multiple rows" and inserts wrongly report "no company".
+ */
+export async function fetchOwnTenantId(): Promise<string | null> {
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return null;
+  const { data } = await supabase.from("profiles").select("tenant_id").eq("id", user.id).maybeSingle();
+  return data?.tenant_id ?? null;
+}
+
 /** Fetch the current signed-in user's company (tenant) with all settings. */
 export async function fetchCompany(): Promise<CompanySettings | null> {
-  const { data: profile } = await supabase.from("profiles").select("tenant_id").maybeSingle();
-  if (!profile?.tenant_id) return null;
-  const { data } = await supabase.from("tenants").select("*").eq("id", profile.tenant_id).maybeSingle();
+  const tenantId = await fetchOwnTenantId();
+  if (!tenantId) return null;
+  const { data } = await supabase.from("tenants").select("*").eq("id", tenantId).maybeSingle();
   return (data as unknown as CompanySettings) ?? null;
 }
 

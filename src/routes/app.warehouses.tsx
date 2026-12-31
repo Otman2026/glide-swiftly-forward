@@ -11,6 +11,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
+import { fetchOwnTenantId } from "@/lib/company";
 import { ExportBar } from "@/components/export-bar";
 
 export const Route = createFileRoute("/app/warehouses")({
@@ -55,7 +56,7 @@ function WarehousesPage() {
   const onCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
-    const { data: profile } = await supabase.from("profiles").select("tenant_id").maybeSingle();
+    const profile = { tenant_id: await fetchOwnTenantId() };
     if (!profile?.tenant_id) { toast.error("لا توجد شركة مرتبطة بحسابك"); setSaving(false); return; }
     const { error } = await supabase.from("warehouses").insert({
       tenant_id: profile.tenant_id,

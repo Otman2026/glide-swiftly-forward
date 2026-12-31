@@ -11,6 +11,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
+import { fetchOwnTenantId } from "@/lib/company";
 import { DocumentsDialog } from "@/components/documents-dialog";
 import { exportToCSV } from "@/lib/csv";
 import { printHTML, esc } from "@/lib/print";
@@ -39,6 +40,17 @@ const STATUS_COLOR: Record<Vehicle["status"], string> = {
   maintenance: "bg-warning/10 text-warning-foreground",
   out_of_service: "bg-destructive/10 text-destructive",
 };
+
+/** Translate save failures into a clear Arabic reason the user can act on. */
+function vehicleErrorArabic(message: string): string {
+  const m = message.toLowerCase();
+  if (m.includes("duplicate") || m.includes("unique")) return "لوحة الترقيم مسجلة من قبل — غيّر اللوحة أو عدّل المركبة الموجودة";
+  if (m.includes("row-level security") || m.includes("permission") || m.includes("policy"))
+    return "صلاحيتك لا تسمح بإضافة مركبة في هذه الشركة — اطلب من مدير الشركة أو مالك النظام منحك صلاحية الأسطول";
+  if (m.includes("foreign key") || m.includes("tenant")) return "حسابك غير مرتبط بشركة صحيحة — تواصل مع مالك النظام لربط حسابك";
+  if (m.includes("check") || m.includes("invalid")) return "قيمة غير مقبولة في النموذج — راجع اللوحة والسنة والحمولة ثم احفظ";
+  return `تعذّر حفظ المركبة: ${message}`;
+}
 
 const emptyForm = { plate_number: "", brand: "", model: "", year: "", type: "شاحنة", capacity_tons: "", status: "available" };
 
@@ -80,9 +92,14 @@ function VehiclesPage() {
 
   const onSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!form.plate_number.trim()) return toast.error("لوحة الترقيم مطلوبة — اكتبها ثم احفظ");
+    if (form.year && (Number(form.year) < 1950 || Number(form.year) > new Date().getFullYear() + 1))
+      return toast.error("السنة غير صحيحة — راجع سنة المركبة");
+    if (form.capacity_tons && Number(form.capacity_tons) < 0)
+      return toast.error("الحمولة لا تكون سالبة — راجع الحمولة بالطن");
     setSaving(true);
     const payload = {
-      plate_number: form.plate_number,
+      plate_number: form.plate_number.trim(),
       brand: form.brand || null,
       model: form.model || null,
       year: form.year ? Number(form.year) : null,
@@ -93,15 +110,15 @@ function VehiclesPage() {
     if (editingId) {
       const { error } = await supabase.from("vehicles").update(payload).eq("id", editingId);
       setSaving(false);
-      if (error) return toast.error(error.message);
+      if (error) return toast.error(vehicleErrorArabic(error.message));
       toast.success("تم التحديث");
     } else {
-      const { data: profile } = await supabase.from("profiles").select("tenant_id").maybeSingle();
-      if (!profile?.tenant_id) { toast.error("لا توجد شركة"); setSaving(false); return; }
+      const profile = { tenant_id: await fetchOwnTenantId() };
+      if (!profile?.tenant_id) { toast.error("حسابك غير مرتبط بشركة بعد — تواصل مع مالك النظام لربط حسابك ثم أعد المحاولة"); setSaving(false); return; }
       const { error } = await supabase.from("vehicles").insert({ ...payload, tenant_id: profile.tenant_id });
       setSaving(false);
-      if (error) return toast.error(error.message);
-      toast.success("تمت الإضافة");
+      if (error) return toast.error(vehicleErrorArabic(error.message));
+      toast.success("تمت إضافة المركبة — ستجدها في القائمة ويمكن ربطها بجهاز GPS");
     }
     setOpen(false); load();
   };
@@ -292,8 +309,8 @@ function QuickMaintDialog({ vehicle, onClose }: { vehicle: Vehicle; onClose: () 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
-    const { data: profile } = await supabase.from("profiles").select("tenant_id").maybeSingle();
-    if (!profile?.tenant_id) { toast.error("لا توجد شركة"); setSaving(false); return; }
+    const profile = { tenant_id: await fetchOwnTenantId() };
+    if (!profile?.tenant_id) { toast.error("حسابك غير مرتبط بشركة بعد — تواصل مع مالك النظام لربط حسابك ثم أعد المحاولة"); setSaving(false); return; }
     const { error } = await supabase.from("maintenance_records").insert({
       tenant_id: profile.tenant_id, vehicle_id: vehicle.id,
       maintenance_type: form.maintenance_type, scheduled_date: form.scheduled_date || null,
@@ -335,8 +352,8 @@ function QuickIncidentDialog({ vehicle, onClose }: { vehicle: Vehicle; onClose: 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
-    const { data: profile } = await supabase.from("profiles").select("tenant_id").maybeSingle();
-    if (!profile?.tenant_id) { toast.error("لا توجد شركة"); setSaving(false); return; }
+    const profile = { tenant_id: await fetchOwnTenantId() };
+    if (!profile?.tenant_id) { toast.error("حسابك غير مرتبط بشركة بعد — تواصل مع مالك النظام لربط حسابك ثم أعد المحاولة"); setSaving(false); return; }
     const { error } = await supabase.from("incidents").insert({
       tenant_id: profile.tenant_id, vehicle_id: vehicle.id,
       incident_date: form.incident_date, location: form.location || null,

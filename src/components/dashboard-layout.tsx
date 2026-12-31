@@ -2,6 +2,7 @@ import { Link, Outlet, useRouterState, useNavigate } from "@tanstack/react-route
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
+import { signOutAndGoToAuth } from "@/lib/sign-out";
 import { ReadOnlyBanner } from "@/components/read-only-banner";
 import { InstallAppButton } from "@/components/install-app-button";
 import { lockBiometric } from "@/lib/biometric";
@@ -170,10 +171,9 @@ export function DashboardLayout() {
         });
         setCanEditBrand(!!adminRole || !!sys);
       }
-      const { data: profile } = await supabase
-        .from("profiles")
-        .select("full_name, tenant_id")
-        .maybeSingle();
+      const { data: profile } = u.user
+        ? await supabase.from("profiles").select("full_name, tenant_id").eq("id", u.user.id).maybeSingle()
+        : { data: null };
       let tenant_name: string | null = null;
       let subscription: { plan: string | null; status: string | null; ends_at: string | null } = {
         plan: null,
@@ -229,12 +229,7 @@ export function DashboardLayout() {
     return () => clearInterval(t);
   }, [pathname]);
 
-  const handleSignOut = async () => {
-    lockBiometric(); // explicit sign-out locks the local fingerprint gate again
-    await supabase.auth.signOut();
-    toast.success("تم تسجيل الخروج");
-    navigate({ to: "/auth" });
-  };
+  const handleSignOut = () => { void signOutAndGoToAuth(); };
 
   const handleEditBrand = async () => {
     const newName = window.prompt("اسم العلامة التجارية (السطر الأول)", brandName);

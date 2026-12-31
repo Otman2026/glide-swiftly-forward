@@ -15,6 +15,7 @@ import {
 } from "@/components/ui/select";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
+import { fetchOwnTenantId } from "@/lib/company";
 import { ExportBar } from "@/components/export-bar";
 import { SearchInput, matchQuery } from "@/components/search-input";
 
@@ -48,7 +49,7 @@ function InventoryPage() {
 
   const loadAll = async () => {
     setLoading(true);
-    const { data: profile } = await supabase.from("profiles").select("tenant_id").maybeSingle();
+    const profile = { tenant_id: await fetchOwnTenantId() };
     setTenantId(profile?.tenant_id ?? null);
     const [wh, loc, it, mv] = await Promise.all([
       supabase.from("warehouses").select("id,name").order("name"),
