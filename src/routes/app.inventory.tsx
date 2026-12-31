@@ -413,6 +413,7 @@ function MovementsTab({
     if (form.movement_type === "receive") {
       newQty += qty; to = item.warehouse_id;
     } else if (form.movement_type === "deliver") {
+      if (qty > Number(item.quantity)) { setSaving(false); return toast.error("الكمية تتجاوز المتوفر في المخزون"); }
       newQty -= qty; from = item.warehouse_id;
     } else if (form.movement_type === "transfer") {
       if (!form.to_warehouse_id) { setSaving(false); return toast.error("اختر المستودع الوجهة"); }

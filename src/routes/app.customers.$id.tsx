@@ -27,7 +27,7 @@ function Customer360Page() {
         supabase.from("invoices").select("id,invoice_number,total,paid_amount,status,issue_date,due_date,archived_at").eq("customer_id", id).order("issue_date", { ascending: false }),
         supabase.from("trips").select("id,trip_number,status,revenue,start_date,end_date").eq("customer_id", id).order("created_at", { ascending: false }).limit(20),
         supabase.from("transport_orders").select("id,order_number,status,origin,destination,created_at").eq("customer_id", id).order("created_at", { ascending: false }).limit(20),
-        supabase.from("documents").select("id,title,category,created_at").eq("customer_id", id).order("created_at", { ascending: false }).limit(20),
+        supabase.from("documents").select("id,title,doc_type,created_at").eq("customer_id", id).order("created_at", { ascending: false }).limit(20),
       ]);
       if (c.error) toast.error(c.error.message);
       setCustomer(c.data);
@@ -123,7 +123,7 @@ function Customer360Page() {
       <Section title="الوثائق" icon={FolderArchive} items={docs} render={(d) => (
         <>
           <td className="p-3">{d.title}</td>
-          <td className="p-3">{d.category ?? "—"}</td>
+          <td className="p-3">{d.doc_type ?? "—"}</td>
           <td className="p-3 text-muted-foreground">{new Date(d.created_at).toLocaleDateString("ar")}</td>
         </>
       )} headers={["العنوان", "الفئة", "التاريخ"]} />

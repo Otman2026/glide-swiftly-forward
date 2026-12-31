@@ -55,15 +55,6 @@ export default defineConfig({
                 expiration: { maxEntries: 200, maxAgeSeconds: 60 * 60 * 24 * 30 },
               },
             },
-            {
-              urlPattern: /^https:\/\/.*\.supabase\.co\/rest\/v1\/.*/,
-              handler: "NetworkFirst",
-              options: {
-                cacheName: "supabase-data",
-                networkTimeoutSeconds: 4,
-                expiration: { maxEntries: 100, maxAgeSeconds: 60 * 60 * 24 },
-              },
-            },
           ],
         },
       }),

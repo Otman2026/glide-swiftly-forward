@@ -14,7 +14,7 @@ export const Route = createFileRoute("/api/public/hooks/scan-alerts")({
     handlers: {
       POST: async ({ request }) => {
         const auth = request.headers.get("apikey") ?? request.headers.get("authorization")?.replace("Bearer ", "");
-        if (!auth || auth !== process.env.SUPABASE_PUBLISHABLE_KEY) {
+        if (!auth || !process.env.CRON_SECRET || auth !== process.env.CRON_SECRET) {
           return new Response("Unauthorized", { status: 401 });
         }
 

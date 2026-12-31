@@ -107,12 +107,17 @@ export const testTraccarConnection = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((data: unknown) => data as { base_url: string; username?: string; password?: string })
   .handler(async ({ data }) => {
+    const parsed = new URL(data.base_url);
+    if (parsed.protocol !== "https:") throw new Error("يجب أن يكون عنوان Traccar عبر https");
+    if (/^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.|\[::1\])/.test(parsed.hostname)) {
+      throw new Error("عنوان داخلي غير مسموح");
+    }
     const baseUrl = data.base_url.replace(/\/+$/, "");
     const headers: Record<string, string> = { Accept: "application/json" };
     if (data.username) {
       headers.Authorization = `Basic ${btoa(`${data.username}:${data.password ?? ""}`)}`;
     }
-    const res = await fetch(`${baseUrl}/api/devices`, { headers });
+    const res = await fetch(`${baseUrl}/api/devices`, { headers, signal: AbortSignal.timeout(10000) });
     if (!res.ok) throw new Error(`فشل الاتصال (HTTP ${res.status})`);
     const devices = (await res.json()) as Array<{ id: number; name: string; uniqueId: string; status: string }>;
     return { count: devices.length, devices: devices.slice(0, 100) };
