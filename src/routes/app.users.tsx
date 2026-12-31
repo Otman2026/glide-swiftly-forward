@@ -57,14 +57,21 @@ function UsersPage() {
   // Only the system owner or this company's admin may grant/disable/link.
   // The server functions re-verify this on every call; hiding here is UX.
   const [canManage, setCanManage] = useState(false);
+  const [isOwner, setIsOwner] = useState(false);
 
+  const visibleRows = useMemo(
+    // System-owner identity is hidden from everyone except the owner:
+    // no name, email, phone or owner role in list, search or export.
+    () => (isOwner ? rows : rows.filter((m) => !m.roles.includes("system_owner"))),
+    [rows, isOwner],
+  );
   const filtered = useMemo(() => {
     const s = q.trim().toLowerCase();
-    if (!s) return rows;
-    return rows.filter((m) =>
+    if (!s) return visibleRows;
+    return visibleRows.filter((m) =>
       [m.full_name, m.email, ...m.roles].some((v) => String(v ?? "").toLowerCase().includes(s)),
     );
-  }, [rows, q]);
+  }, [visibleRows, q]);
 
   const load = async () => {
     setLoading(true);
@@ -78,6 +85,7 @@ function UsersPage() {
       supabase.rpc("is_system_owner", { _user_id: u.user.id }),
       supabase.from("user_roles").select("role,tenant_id").eq("user_id", u.user.id),
     ]);
+    setIsOwner(!!sys);
     setCanManage(
       !!sys || (myRoles ?? []).some((r: any) => r.tenant_id === tid && r.role === "company_admin"),
     );

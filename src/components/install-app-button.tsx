@@ -1,9 +1,18 @@
 import { useEffect, useState } from "react";
-import { Download, CheckCircle2, Smartphone, Monitor } from "lucide-react";
+import {
+  Download,
+  CheckCircle2,
+  Smartphone,
+  Monitor,
+  Share2,
+  Copy,
+  MessageCircle,
+} from "lucide-react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { detectPlatform, INSTALL_STEPS, isStandalone, type InstallPlatform } from "@/lib/install";
 import { toast } from "sonner";
+import { APP_SHARE_URL, appShareText, whatsAppShareLink } from "@/lib/whatsapp";
 
 type BeforeInstallPromptEvent = Event & {
   prompt: () => Promise<void>;
@@ -82,6 +91,60 @@ export function InstallAppButton() {
               <Download className="h-5 w-5 text-accent" /> تنزيل التطبيق على جهازك
             </DialogTitle>
           </DialogHeader>
+
+          <div className="rounded-lg border border-border bg-secondary/40 p-3">
+            <div className="mb-1 text-xs font-bold">
+              رابط التطبيق للمشاركة والتثبيت (هاتف وحاسوب وموقع):
+            </div>
+            <div dir="ltr" className="break-all text-sm font-semibold text-primary">
+              {APP_SHARE_URL}
+            </div>
+            <div className="mt-2 flex flex-wrap gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                className="gap-2"
+                onClick={async () => {
+                  try {
+                    await navigator.clipboard.writeText(APP_SHARE_URL);
+                    toast.success("تم نسخ رابط التطبيق");
+                  } catch {
+                    toast.error("تعذّر النسخ — انسخ الرابط يدويًا");
+                  }
+                }}
+              >
+                <Copy className="h-4 w-4" /> نسخ الرابط
+              </Button>
+              <Button
+                type="button"
+                className="gap-2 bg-[#25D366] text-white hover:bg-[#1eb85a]"
+                onClick={() => window.open(whatsAppShareLink(appShareText()), "_blank", "noopener")}
+              >
+                <MessageCircle className="h-4 w-4" /> مشاركة عبر واتساب
+              </Button>
+              {typeof navigator !== "undefined" && "share" in navigator && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="gap-2"
+                  onClick={() =>
+                    navigator
+                      .share({
+                        title: "SAIFO TRANSPORT ERP",
+                        text: appShareText(),
+                        url: APP_SHARE_URL,
+                      })
+                      .catch(() => {})
+                  }
+                >
+                  <Share2 className="h-4 w-4" /> مشاركة
+                </Button>
+              )}
+            </div>
+            <p className="mt-2 text-[11px] text-muted-foreground">
+              المشاركة تفتح واتساب برسالة جاهزة وأنت تختار المستلم وتؤكد الإرسال — لا إرسال تلقائي.
+            </p>
+          </div>
 
           {installed ? (
             <div className="flex items-center gap-2 rounded-lg bg-success/10 p-4 text-sm font-semibold text-success">
