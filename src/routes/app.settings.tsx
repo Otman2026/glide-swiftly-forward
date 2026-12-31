@@ -1,7 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { PageHeader } from "@/components/dashboard-layout";
-import { User, Building2, Loader2, KeyRound, ImageIcon, FileSignature, Receipt, Upload, Trash2, AtSign } from "lucide-react";
+import { User, Building2, Loader2, KeyRound, ImageIcon, FileSignature, Receipt, Upload, Trash2, AtSign, MessageCircle, Copy, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -11,6 +11,7 @@ import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { resolveAssetUrl } from "@/lib/company";
 import { BiometricSettingsCard } from "@/components/biometric-lock";
+import { APP_SHARE_URL, appShareText, normalizeWhatsAppNumber, whatsAppChatLink, whatsAppShareLink } from "@/lib/whatsapp";
 
 export const Route = createFileRoute("/app/settings")({
   component: SettingsPage,
@@ -46,7 +47,7 @@ function SettingsPage() {
   const [company, setCompany] = useState<Company>(emptyCompany);
   const [logoPreview, setLogoPreview] = useState<string | null>(null);
   const [stampPreview, setStampPreview] = useState<string | null>(null);
-  const [pwd, setPwd] = useState({ new: "", confirm: "" });
+  const [pwd, setPwd] = useState({ current: "", new: "", confirm: "" });
   const logoRef = useRef<HTMLInputElement>(null);
   const stampRef = useRef<HTMLInputElement>(null);
 
@@ -168,13 +169,28 @@ function SettingsPage() {
 
   const changePassword = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (pwd.new.length < 8) { toast.error("كلمة السر يجب أن تكون 8 أحرف على الأقل"); return; }
-    if (pwd.new !== pwd.confirm) { toast.error("كلمتا السر غير متطابقتين"); return; }
+    if (!pwd.current) { toast.error("أدخل كلمة السر الحالية"); return; }
+    if (pwd.new.length < 8) { toast.error("كلمة السر الجديدة يجب أن تكون 8 أحرف على الأقل"); return; }
+    if (pwd.new === pwd.current) { toast.error("كلمة السر الجديدة مطابقة للحالية"); return; }
+    if (pwd.new !== pwd.confirm) { toast.error("كلمتا السر الجديدتان غير متطابقتين"); return; }
     setSavingPwd(true);
-    const { error } = await supabase.auth.updateUser({ password: pwd.new });
-    setSavingPwd(false);
-    if (error) toast.error(error.message);
-    else { toast.success("تم تحديث كلمة السر"); setPwd({ new: "", confirm: "" }); }
+    try {
+      const { data: u } = await supabase.auth.getUser();
+      if (!u.user?.email) { toast.error("انتهت الجلسة، يرجى تسجيل الدخول من جديد"); return; }
+      // Verify the current password before changing it.
+      const { error: reauthError } = await supabase.auth.signInWithPassword({
+        email: u.user.email, password: pwd.current,
+      });
+      if (reauthError) { toast.error("كلمة السر الحالية غير صحيحة"); return; }
+      const { error } = await supabase.auth.updateUser({ password: pwd.new });
+      if (error) { toast.error(error.message); return; }
+      // End every other session; this device stays signed in.
+      await supabase.auth.signOut({ scope: "others" });
+      toast.success("تم تغيير كلمة السر وإنهاء الجلسات الأخرى");
+      setPwd({ current: "", new: "", confirm: "" });
+    } finally {
+      setSavingPwd(false);
+    }
   };
 
   const uploadAsset = async (kind: "logo" | "stamp", file: File) => {
@@ -340,7 +356,7 @@ function SettingsPage() {
                 </div>
               </div>
               <div><Label>البريد الإلكتروني <span className="text-xs text-muted-foreground">(اختياري)</span></Label><Input dir="ltr" type="email" placeholder="you@example.com" value={profile.email.endsWith("@saifo.local") ? "" : profile.email} onChange={(e) => setProfile({ ...profile, email: e.target.value })} /></div>
-              <div><Label>الهاتف</Label><Input dir="ltr" value={profile.phone} onChange={(e) => setProfile({ ...profile, phone: e.target.value })} /></div>
+              <div><Label>الهاتف / رقم واتساب</Label><Input dir="ltr" placeholder="06xxxxxxxx" value={profile.phone} onChange={(e) => setProfile({ ...profile, phone: e.target.value })} /></div>
               <Button type="submit" disabled={saving} className="gap-2 bg-accent text-accent-foreground hover:bg-accent/90">
                 {saving && <Loader2 className="h-4 w-4 animate-spin" />} حفظ
               </Button>
@@ -350,16 +366,59 @@ function SettingsPage() {
           <form onSubmit={changePassword} className="rounded-2xl border border-border bg-card p-6">
             <div className="mb-4 flex items-center gap-3">
               <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-orange-500/10 text-orange-600"><KeyRound className="h-5 w-5" /></div>
-              <div><h3 className="font-bold">تغيير كلمة السر</h3><p className="text-xs text-muted-foreground">8 أحرف على الأقل</p></div>
+              <div><h3 className="font-bold">تغيير كلمة المرور</h3><p className="text-xs text-muted-foreground">الحالية ثم الجديدة (8 أحرف على الأقل) — تُنهى الجلسات الأخرى</p></div>
             </div>
             <div className="space-y-4">
-              <div><Label>كلمة السر الجديدة</Label><Input type="password" dir="ltr" value={pwd.new} onChange={(e) => setPwd({ ...pwd, new: e.target.value })} /></div>
-              <div><Label>تأكيد كلمة السر</Label><Input type="password" dir="ltr" value={pwd.confirm} onChange={(e) => setPwd({ ...pwd, confirm: e.target.value })} /></div>
+              <div><Label>كلمة السر الحالية</Label><Input type="password" autoComplete="current-password" dir="ltr" value={pwd.current} onChange={(e) => setPwd({ ...pwd, current: e.target.value })} /></div>
+              <div><Label>كلمة السر الجديدة</Label><Input type="password" autoComplete="new-password" dir="ltr" value={pwd.new} onChange={(e) => setPwd({ ...pwd, new: e.target.value })} /></div>
+              <div><Label>تأكيد كلمة السر</Label><Input type="password" autoComplete="new-password" dir="ltr" value={pwd.confirm} onChange={(e) => setPwd({ ...pwd, confirm: e.target.value })} /></div>
               <Button type="submit" disabled={savingPwd} className="gap-2 bg-orange-600 text-white hover:bg-orange-700">
                 {savingPwd && <Loader2 className="h-4 w-4 animate-spin" />} تحديث
               </Button>
             </div>
           </form>
+
+          <div className="rounded-2xl border-2 border-[#25D366]/40 bg-card p-6">
+            <div className="mb-4 flex items-center gap-3">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#25D366]/15 text-[#128C4B]"><MessageCircle className="h-5 w-5" /></div>
+              <div>
+                <h3 className="font-bold">واتساب ومشاركة التطبيق</h3>
+                <p className="text-xs text-muted-foreground">رقمك من حقل «الهاتف / رقم واتساب» في ملفك — احفظه أولًا إن غيّرته</p>
+              </div>
+            </div>
+            {normalizeWhatsAppNumber(profile.phone) ? (
+              <p className="mb-3 flex items-center gap-2 text-sm font-semibold text-[#128C4B]">
+                <ShieldCheck className="h-4 w-4" /> الرقم مربوط: <span dir="ltr">+{normalizeWhatsAppNumber(profile.phone)}</span>
+              </p>
+            ) : (
+              <p className="mb-3 text-sm text-muted-foreground">أدخل رقم هاتفك بصيغة 06xxxxxxxx في الملف الشخصي واحفظ، فيرتبط بواتساب هنا. رقمك لا يظهر لغيرك.</p>
+            )}
+            <div className="mb-3 rounded-lg border border-border bg-secondary/40 p-3">
+              <div className="text-xs font-bold">رابط التطبيق للتثبيت على الهاتف والحاسوب:</div>
+              <div dir="ltr" className="break-all text-sm font-semibold text-primary">{APP_SHARE_URL}</div>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <Button type="button" className="gap-2 bg-[#25D366] text-white hover:bg-[#1eb85a]"
+                onClick={() => window.open(whatsAppShareLink(appShareText()), "_blank", "noopener")}>
+                <MessageCircle className="h-4 w-4" /> مشاركة الرابط عبر واتساب
+              </Button>
+              <Button type="button" variant="outline" className="gap-2"
+                disabled={!normalizeWhatsAppNumber(profile.phone)}
+                onClick={() => {
+                  const link = whatsAppChatLink(profile.phone, appShareText());
+                  if (link) window.open(link, "_blank", "noopener");
+                }}>
+                إرسال الرابط إلى رقمي
+              </Button>
+              <Button type="button" variant="outline" className="gap-2" onClick={async () => {
+                try { await navigator.clipboard.writeText(APP_SHARE_URL); toast.success("تم نسخ رابط التطبيق"); }
+                catch { toast.error("تعذّر النسخ — انسخ الرابط يدويًا"); }
+              }}>
+                <Copy className="h-4 w-4" /> نسخ الرابط
+              </Button>
+            </div>
+            <p className="mt-3 text-[11px] text-muted-foreground">لا إرسال تلقائي: واتساب يفتح برسالة جاهزة وأنت تختار المستلم وتؤكد الإرسال بنفسك.</p>
+          </div>
         </TabsContent>
       </Tabs>
     </>

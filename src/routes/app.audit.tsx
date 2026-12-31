@@ -49,6 +49,8 @@ function AuditPage() {
   const [action, setAction] = useState<string>("");
   const [entity, setEntity] = useState<string>("");
   const [detail, setDetail] = useState<AuditRow | null>(null);
+  const [ownerIds, setOwnerIds] = useState<Set<string>>(new Set());
+  const [meIsOwner, setMeIsOwner] = useState(false);
 
   const load = async () => {
     setLoading(true);
@@ -64,6 +66,14 @@ function AuditPage() {
     }
     const list = (data ?? []) as AuditRow[];
     setRows(list);
+    const { data: me } = await supabase.auth.getUser();
+    if (me.user) {
+      const { data: sys } = await supabase.rpc("is_system_owner", { _user_id: me.user.id });
+      setMeIsOwner(!!sys);
+    }
+    const { data: owners } = await supabase
+      .from("user_roles").select("user_id").eq("role", "system_owner");
+    setOwnerIds(new Set((owners ?? []).map((o: any) => o.user_id)));
     const ids = Array.from(new Set(list.map((r) => r.user_id).filter(Boolean))) as string[];
     if (ids.length) {
       const { data: profs } = await supabase
@@ -91,7 +101,8 @@ function AuditPage() {
     if (entity && r.entity_type !== entity) return false;
     if (q) {
       const s = q.toLowerCase();
-      const u = r.user_id ? profiles[r.user_id] : null;
+      const masked = !meIsOwner && !!r.user_id && ownerIds.has(r.user_id);
+      const u = masked ? null : r.user_id ? profiles[r.user_id] : null;
       const hay = [
         r.entity_type,
         r.entity_id ?? "",
@@ -183,7 +194,8 @@ function AuditPage() {
             </thead>
             <tbody>
               {filtered.map((r) => {
-                const u = r.user_id ? profiles[r.user_id] : null;
+                const masked = !meIsOwner && !!r.user_id && ownerIds.has(r.user_id);
+                const u = masked ? null : r.user_id ? profiles[r.user_id] : null;
                 const color = ACTION_COLOR[r.action] ?? "bg-muted text-muted-foreground";
                 return (
                   <tr key={r.id} className="border-t border-border">
@@ -191,8 +203,8 @@ function AuditPage() {
                       {new Date(r.created_at).toLocaleString("ar")}
                     </td>
                     <td className="px-4 py-3">
-                      <div className="font-semibold">{u?.full_name ?? "—"}</div>
-                      <div className="text-[11px] text-muted-foreground">{u?.email ?? ""}</div>
+                      <div className="font-semibold">{masked ? "مستخدم محمي" : u?.full_name ?? "—"}</div>
+                      <div className="text-[11px] text-muted-foreground">{masked ? "" : u?.email ?? ""}</div>
                     </td>
                     <td className="px-4 py-3">
                       <span className={`rounded-full px-2 py-0.5 text-xs font-bold ${color}`}>
@@ -257,7 +269,9 @@ function AuditPage() {
                   <div className="font-mono text-xs">{detail.entity_id ?? "—"}</div>
                 </div>
               </div>
-              {detail.old_data && (
+              {!meIsOwner && detail.user_id && ownerIds.has(detail.user_id) ? (
+                <div className="rounded-lg bg-secondary/60 p-3 text-sm text-muted-foreground">بيانات هذا المستخدم محمية ولا تُعرض لغير مالك النظام.</div>
+              ) : detail.old_data && (
                 <div>
                   <div className="mb-1 text-xs font-bold text-muted-foreground">القيمة القديمة</div>
                   <pre

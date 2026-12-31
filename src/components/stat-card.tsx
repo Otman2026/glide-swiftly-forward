@@ -12,14 +12,14 @@ const TONE_STYLES: Record<
   success: {
     card: "bg-gradient-to-br from-success/10 via-success/5 to-transparent border-success/20",
     icon: "bg-success/15 text-success ring-1 ring-success/30",
-    value: "text-success",
+    value: "text-emerald-700 dark:text-emerald-400",
     ring: "hover:border-success/40",
     glow: "hover:shadow-[0_10px_30px_-10px_var(--success)]",
   },
   info: {
     card: "bg-gradient-to-br from-chart-3/10 via-chart-3/5 to-transparent border-chart-3/20",
     icon: "bg-chart-3/15 text-chart-3 ring-1 ring-chart-3/30",
-    value: "text-chart-3",
+    value: "text-sky-700 dark:text-sky-400",
     ring: "hover:border-chart-3/40",
     glow: "hover:shadow-[0_10px_30px_-10px_var(--chart-3)]",
   },
@@ -33,14 +33,14 @@ const TONE_STYLES: Record<
   danger: {
     card: "bg-gradient-to-br from-destructive/10 via-destructive/5 to-transparent border-destructive/20",
     icon: "bg-destructive/15 text-destructive ring-1 ring-destructive/30",
-    value: "text-destructive",
+    value: "text-red-700 dark:text-red-400",
     ring: "hover:border-destructive/40",
     glow: "hover:shadow-[0_10px_30px_-10px_var(--destructive)]",
   },
   brand: {
     card: "bg-gradient-to-br from-accent/10 via-accent/5 to-transparent border-accent/20",
     icon: "bg-accent/15 text-accent ring-1 ring-accent/30",
-    value: "text-primary",
+    value: "text-primary dark:text-orange-300",
     ring: "hover:border-accent/40",
     glow: "hover:shadow-[0_10px_30px_-10px_var(--accent)]",
   },
@@ -79,7 +79,7 @@ export function StatCard({
   const body = (
     <div
       className={cn(
-        "group relative overflow-hidden rounded-2xl border p-5 transition-all duration-300",
+        "group relative overflow-hidden rounded-2xl border-2 p-5 shadow-sm transition-all duration-300",
         "hover:-translate-y-0.5",
         s.card,
         s.ring,
@@ -129,21 +129,20 @@ export function StatCard({
       <div className="relative mt-4">
         <div className={cn("text-3xl font-black leading-none tracking-tight", s.value)}>
           {typeof value === "number" ? value.toLocaleString("en-US") : value}
-          {suffix && (
-            <span className="mr-1 text-sm font-bold text-muted-foreground">{suffix}</span>
-          )}
+          {suffix && <span className="mr-1 text-sm font-bold text-muted-foreground">{suffix}</span>}
         </div>
-        <div className="mt-2 text-xs font-semibold text-muted-foreground">{label}</div>
-        {hint && (
-          <div className="mt-1 text-[11px] text-muted-foreground/70">{hint}</div>
-        )}
+        <div className="mt-2 text-sm font-bold text-foreground/85">{label}</div>
+        {hint && <div className="mt-1 text-xs font-medium text-muted-foreground">{hint}</div>}
       </div>
     </div>
   );
 
   if (to) {
     return (
-      <Link to={to} className="block focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 rounded-2xl">
+      <Link
+        to={to}
+        className="block focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 rounded-2xl"
+      >
         {body}
       </Link>
     );
