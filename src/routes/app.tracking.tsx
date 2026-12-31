@@ -1,9 +1,24 @@
-import { createFileRoute } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
-import { PageHeader, EmptyState } from "@/components/dashboard-layout";
+import { createFileRoute, Link } from "@tanstack/react-router";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { PageHeader } from "@/components/dashboard-layout";
 import { supabase } from "@/integrations/supabase/client";
-import { MapPin, Loader2, Truck, Plus, X, Navigation } from "lucide-react";
+import {
+  MapPin,
+  Loader2,
+  Truck,
+  Plus,
+  X,
+  Navigation,
+  RefreshCw,
+  CheckCircle2,
+  Unlink,
+  Radio,
+  Settings,
+} from "lucide-react";
 import { toast } from "sonner";
+import { useServerFn } from "@tanstack/react-start";
+import { syncTraccarPositions } from "@/lib/traccar.functions";
+import { GPS_FRESH_MS } from "@/lib/traccar-match";
 
 export const Route = createFileRoute("/app/tracking")({
   component: TrackingPage,
@@ -18,27 +33,39 @@ type Trip = {
   vehicle_id: string | null;
 };
 
+type Device = {
+  id: string;
+  device_serial: string;
+  vehicle_id: string | null;
+  status: string;
+  last_seen_at: string | null;
+  last_latitude: number | null;
+  last_longitude: number | null;
+  traccar_device_id: string | null;
+};
+
 type Loc = { latitude: number; longitude: number; recorded_at: string; speed_kmh: number | null };
+type Cfg = { enabled: boolean; last_sync_at: string | null } | null;
+
+function isLive(d: Device) {
+  return !!d.last_seen_at && Date.now() - new Date(d.last_seen_at).getTime() <= GPS_FRESH_MS;
+}
 
 function TrackingPage() {
   const [trips, setTrips] = useState<Trip[]>([]);
+  const [devices, setDevices] = useState<Device[]>([]);
+  const [vehicles, setVehicles] = useState<Array<{ id: string; plate_number: string }>>([]);
+  const [cfg, setCfg] = useState<Cfg>(null);
   const [selected, setSelected] = useState<Trip | null>(null);
   const [locations, setLocations] = useState<Loc[]>([]);
   const [loading, setLoading] = useState(true);
+  const [syncing, setSyncing] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
+  const syncFn = useServerFn(syncTraccarPositions);
+  const selectedRef = useRef<Trip | null>(null);
+  selectedRef.current = selected;
 
-  const loadTrips = async () => {
-    setLoading(true);
-    const { data } = await supabase
-      .from("trips")
-      .select("id,trip_number,status,origin,destination,vehicle_id")
-      .in("status", ["planned", "in_progress", "started"])
-      .order("created_at", { ascending: false });
-    setTrips((data ?? []) as Trip[]);
-    setLoading(false);
-  };
-
-  const loadLocations = async (tripId: string) => {
+  const loadLocations = useCallback(async (tripId: string) => {
     const { data } = await supabase
       .from("trip_locations")
       .select("latitude,longitude,recorded_at,speed_kmh")
@@ -46,20 +73,76 @@ function TrackingPage() {
       .order("recorded_at", { ascending: false })
       .limit(500);
     setLocations(((data ?? []) as Loc[]).slice().reverse());
-  };
-
-  useEffect(() => {
-    loadTrips();
   }, []);
 
-  useEffect(() => {
-    if (!selected) return;
-    loadLocations(selected.id);
-    const t = setInterval(() => loadLocations(selected.id), 10000);
-    return () => clearInterval(t);
-  }, [selected]);
+  const loadAll = useCallback(
+    async (silent = false) => {
+      if (!silent) setLoading(true);
+      const [t, d, v, c] = await Promise.all([
+        supabase
+          .from("trips")
+          .select("id,trip_number,status,origin,destination,vehicle_id")
+          .in("status", ["planned", "in_progress", "started"])
+          .order("created_at", { ascending: false }),
+        supabase
+          .from("gps_devices")
+          .select(
+            "id,device_serial,vehicle_id,status,last_seen_at,last_latitude,last_longitude,traccar_device_id",
+          )
+          .is("archived_at", null)
+          .order("last_seen_at", { ascending: false, nullsFirst: false }),
+        supabase.from("vehicles").select("id,plate_number").is("archived_at", null),
+        supabase.from("traccar_configs").select("enabled,last_sync_at").maybeSingle(),
+      ]);
+      setTrips((t.data ?? []) as Trip[]);
+      setDevices((d.data ?? []) as Device[]);
+      setVehicles((v.data ?? []) as Array<{ id: string; plate_number: string }>);
+      setCfg((c.data ?? null) as Cfg);
+      if (selectedRef.current) loadLocations(selectedRef.current.id);
+      setLoading(false);
+    },
+    [loadLocations],
+  );
 
+  useEffect(() => {
+    loadAll();
+    const t = setInterval(() => loadAll(true), 10000);
+    return () => clearInterval(t);
+  }, [loadAll]);
+
+  useEffect(() => {
+    if (selected) loadLocations(selected.id);
+    else setLocations([]);
+  }, [selected, loadLocations]);
+
+  const runSync = async () => {
+    setSyncing(true);
+    try {
+      const r = await syncFn();
+      toast.success(`تمت المزامنة: ${r.updated} جهاز محدّث، ${r.inserted} نقطة مسار جديدة`);
+      await loadAll(true);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "فشل الاتصال بـ Traccar");
+    } finally {
+      setSyncing(false);
+    }
+  };
+
+  const linked = !!cfg?.enabled;
+  const plate = (id: string | null) =>
+    vehicles.find((v) => v.id === id)?.plate_number ?? "بدون مركبة";
+  const tripForVehicle = (vehicleId: string | null) =>
+    vehicleId ? (trips.find((t) => t.vehicle_id === vehicleId) ?? null) : null;
   const last = locations[locations.length - 1];
+  const deviceMarkers = devices
+    .filter((d) => d.last_latitude != null && d.last_longitude != null)
+    .map((d) => ({
+      lat: Number(d.last_latitude),
+      lng: Number(d.last_longitude),
+      label: `${plate(d.vehicle_id)} — ${d.device_serial}`,
+      time: d.last_seen_at,
+      live: isLive(d),
+    }));
 
   return (
     <>
@@ -67,69 +150,239 @@ function TrackingPage() {
         title="التتبع الحي (GPS)"
         subtitle="مواقع الشاحنات والرحلات في الوقت الحقيقي"
         action={
-          selected && (
+          <div className="flex items-center gap-2">
             <button
-              onClick={() => setAddOpen(true)}
-              className="flex h-10 items-center gap-2 rounded-lg bg-accent px-4 text-sm font-semibold text-accent-foreground hover:bg-accent/90"
+              onClick={runSync}
+              disabled={syncing}
+              className="inline-flex h-10 items-center gap-2 rounded-lg border border-border bg-card px-3 text-sm font-semibold hover:bg-secondary disabled:opacity-60"
             >
-              <Plus className="h-4 w-4" /> إضافة موقع
+              {syncing ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <RefreshCw className="h-4 w-4" />
+              )}
+              مزامنة الآن
             </button>
-          )
+            {selected && (
+              <button
+                onClick={() => setAddOpen(true)}
+                className="flex h-10 items-center gap-2 rounded-lg bg-accent px-4 text-sm font-semibold text-accent-foreground hover:bg-accent/90"
+              >
+                <Plus className="h-4 w-4" /> إضافة موقع
+              </button>
+            )}
+          </div>
         }
       />
 
+      {/* حالة ربط Traccar وخطوات الربط */}
+      <div className="mb-4 rounded-2xl border border-border bg-card p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-sm font-bold">
+            {linked ? (
+              <>
+                <CheckCircle2 className="h-5 w-5 text-success" /> ربط Traccar مفعّل — قسم GPS يعمل
+                عند المزامنة
+              </>
+            ) : (
+              <>
+                <Unlink className="h-5 w-5 text-warning" /> ربط Traccar غير مفعّل بعد
+              </>
+            )}
+          </div>
+          <div className="text-xs text-muted-foreground">
+            {cfg?.last_sync_at
+              ? `آخر مزامنة: ${new Date(cfg.last_sync_at).toLocaleString("ar")}`
+              : "لم تتم أي مزامنة بعد"}
+            {` • ${devices.filter(isLive).length} جهاز حي من ${devices.length}`}
+          </div>
+        </div>
+        {!linked && (
+          <ol className="mt-3 list-decimal space-y-1 ps-5 text-sm text-muted-foreground">
+            <li>
+              افتح{" "}
+              <Link to="/app/gps" className="font-semibold text-accent hover:underline">
+                أجهزة GPS
+              </Link>{" "}
+              ثم زر «إعدادات».
+            </li>
+            <li>
+              أدخل عنوان خادم Traccar وبياناته هناك داخل التطبيق فقط، ثم «اختبار وجلب الأجهزة»
+              و«حفظ» وفعّل الربط.
+            </li>
+            <li>
+              أضف كل جهاز واربطه بمركبة وبمعرّفه في Traccar (الرقم id أو uniqueId، كلاهما مقبول).
+            </li>
+            <li>ارجع هنا واضغط «مزامنة الآن» فيظهر أحدث موقع لكل مركبة بوقته.</li>
+          </ol>
+        )}
+        {linked && devices.length === 0 && (
+          <p className="mt-2 text-sm text-muted-foreground">
+            الربط مفعّل لكن لا أجهزة مسجلة بعد — أضف جهازًا من{" "}
+            <Link to="/app/gps" className="font-semibold text-accent hover:underline">
+              أجهزة GPS
+            </Link>{" "}
+            واربطه بمركبة، ثم زامِن هنا.
+          </p>
+        )}
+      </div>
+
       {loading ? (
-        <div className="flex justify-center py-16"><Loader2 className="h-6 w-6 animate-spin text-accent" /></div>
-      ) : trips.length === 0 ? (
-        <EmptyState icon={Truck} title="لا توجد رحلات نشطة" description="ابدأ رحلة من صفحة الرحلات لتتبعها هنا." />
+        <div className="flex justify-center py-16">
+          <Loader2 className="h-6 w-6 animate-spin text-accent" />
+        </div>
       ) : (
-        <div className="grid gap-4 lg:grid-cols-[300px_1fr]">
-          <div className="space-y-2">
-            {trips.map((t) => (
-              <button
-                key={t.id}
-                onClick={() => setSelected(t)}
-                className={`w-full rounded-xl border p-3 text-right transition ${
-                  selected?.id === t.id ? "border-accent bg-accent/10" : "border-border bg-card hover:bg-secondary/50"
-                }`}
-              >
-                <div className="flex items-center justify-between">
-                  <div className="font-bold">{t.trip_number}</div>
-                  <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-bold text-primary">{t.status}</span>
+        <div className="grid gap-4 lg:grid-cols-[320px_1fr]">
+          <div className="space-y-4">
+            {/* الأجهزة وآخر موقع — تظهر حتى بلا رحلة نشطة */}
+            <div>
+              <div className="mb-2 flex items-center gap-2 text-sm font-bold">
+                <Radio className="h-4 w-4 text-accent" /> الأجهزة وآخر موقع
+              </div>
+              {devices.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-border bg-card p-4 text-sm text-muted-foreground">
+                  لا أجهزة GPS مسجلة.{" "}
+                  <Link to="/app/gps" className="font-semibold text-accent hover:underline">
+                    إضافة جهاز وربطه بمركبة
+                  </Link>
                 </div>
-                <div className="mt-1 text-xs text-muted-foreground">{t.origin} → {t.destination}</div>
-              </button>
-            ))}
+              ) : (
+                <div className="space-y-2">
+                  {devices.map((d) => {
+                    const trip = tripForVehicle(d.vehicle_id);
+                    return (
+                      <button
+                        key={d.id}
+                        onClick={() => trip && setSelected(trip)}
+                        className={`w-full rounded-xl border p-3 text-right transition ${
+                          trip && selected?.id === trip.id
+                            ? "border-accent bg-accent/10"
+                            : "border-border bg-card hover:bg-secondary/50"
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="font-bold">{plate(d.vehicle_id)}</div>
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                              isLive(d)
+                                ? "bg-success/15 text-success"
+                                : "bg-muted text-muted-foreground"
+                            }`}
+                          >
+                            {isLive(d)
+                              ? "حي الآن"
+                              : d.last_seen_at
+                                ? "آخر موقع قديم"
+                                : "لا موقع بعد"}
+                          </span>
+                        </div>
+                        <div className="mt-1 text-xs text-muted-foreground">
+                          {d.device_serial}
+                          {d.traccar_device_id
+                            ? ` • Traccar: ${d.traccar_device_id}`
+                            : " • غير مربوط بـ Traccar"}
+                        </div>
+                        <div className="mt-1 text-xs text-muted-foreground" dir="ltr">
+                          {d.last_latitude != null && d.last_longitude != null
+                            ? `${Number(d.last_latitude).toFixed(5)}, ${Number(d.last_longitude).toFixed(5)}`
+                            : "—"}
+                        </div>
+                        <div className="mt-1 text-xs text-muted-foreground">
+                          {d.last_seen_at
+                            ? `آخر موقع: ${new Date(d.last_seen_at).toLocaleString("ar")}`
+                            : "زامِن بعد الربط ليظهر الموقع"}
+                          {trip ? ` • رحلة ${trip.trip_number}` : " • بلا رحلة نشطة"}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* الرحلات النشطة */}
+            <div>
+              <div className="mb-2 flex items-center gap-2 text-sm font-bold">
+                <Truck className="h-4 w-4 text-accent" /> الرحلات النشطة
+              </div>
+              {trips.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-border bg-card p-4 text-sm text-muted-foreground">
+                  لا رحلات نشطة الآن — آخر مواقع المركبات ظاهرة أعلاه وعلى الخريطة، وابدأ رحلة من
+                  صفحة الرحلات لتتبع مسارها.
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {trips.map((t) => (
+                    <button
+                      key={t.id}
+                      onClick={() => setSelected(t)}
+                      className={`w-full rounded-xl border p-3 text-right transition ${
+                        selected?.id === t.id
+                          ? "border-accent bg-accent/10"
+                          : "border-border bg-card hover:bg-secondary/50"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between">
+                        <div className="font-bold">{t.trip_number}</div>
+                        <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-bold text-primary">
+                          {t.status}
+                        </span>
+                      </div>
+                      <div className="mt-1 text-xs text-muted-foreground">
+                        {t.origin} → {t.destination}
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
 
           <div className="rounded-2xl border border-border bg-card p-4">
-            {!selected ? (
-              <div className="flex h-96 items-center justify-center text-muted-foreground">اختر رحلة لعرض المسار</div>
-            ) : (
-              <>
-                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <div className="text-sm font-bold">{selected.trip_number}</div>
-                    <div className="text-xs text-muted-foreground">
-                      {locations.length} نقطة مسجلة
-                      {last && ` • آخر تحديث: ${new Date(last.recorded_at).toLocaleTimeString("ar")}`}
-                      {last?.speed_kmh != null && ` • ${last.speed_kmh} كم/س`}
-                    </div>
-                  </div>
-                  {last && (
-                    <a
-                      href={`https://www.openstreetmap.org/?mlat=${last.latitude}&mlon=${last.longitude}#map=14/${last.latitude}/${last.longitude}`}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="flex items-center gap-1 text-xs font-semibold text-accent hover:underline"
-                    >
-                      <Navigation className="h-3 w-3" /> فتح في الخريطة
-                    </a>
-                  )}
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="text-sm font-bold">
+                  {selected ? `مسار رحلة ${selected.trip_number}` : "أحدث مواقع المركبات"}
                 </div>
-                <TripMap locations={locations} />
-              </>
-            )}
+                <div className="text-xs text-muted-foreground">
+                  {selected
+                    ? `${locations.length} نقطة مسجلة${last ? ` • آخر تحديث: ${new Date(last.recorded_at).toLocaleTimeString("ar")}` : ""}${last?.speed_kmh != null ? ` • ${last.speed_kmh} كم/س` : ""}`
+                    : deviceMarkers.length
+                      ? `${deviceMarkers.length} مركبة لها موقع — اختر رحلة أو جهازًا برحلة لعرض المسار`
+                      : "لا مواقع بعد — اربط Traccar ثم اضغط «مزامنة الآن»"}
+                </div>
+              </div>
+              <div className="flex items-center gap-3">
+                {selected && (
+                  <button
+                    onClick={() => setSelected(null)}
+                    className="text-xs font-semibold text-muted-foreground hover:underline"
+                  >
+                    عرض كل المركبات
+                  </button>
+                )}
+                {last && (
+                  <a
+                    href={`https://www.openstreetmap.org/?mlat=${last.latitude}&mlon=${last.longitude}#map=14/${last.latitude}/${last.longitude}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="flex items-center gap-1 text-xs font-semibold text-accent hover:underline"
+                  >
+                    <Navigation className="h-3 w-3" /> فتح في الخريطة
+                  </a>
+                )}
+                <Link
+                  to="/app/gps"
+                  className="flex items-center gap-1 text-xs font-semibold text-accent hover:underline"
+                >
+                  <Settings className="h-3 w-3" /> أجهزة GPS وإعدادات الربط
+                </Link>
+              </div>
+            </div>
+            <TripMap
+              locations={selected ? locations : []}
+              markers={selected ? [] : deviceMarkers}
+            />
           </div>
         </div>
       )}
@@ -148,55 +401,101 @@ function TrackingPage() {
   );
 }
 
-function TripMap({ locations }: { locations: Loc[] }) {
-  const [Comp, setComp] = useState<any>(null);
+type MarkerPoint = { lat: number; lng: number; label: string; time: string | null; live: boolean };
+
+function TripMap({ locations, markers }: { locations: Loc[]; markers: MarkerPoint[] }) {
+  const [Comp, setComp] = useState<typeof import("react-leaflet") | null>(null);
 
   useEffect(() => {
     (async () => {
       const L = await import("leaflet");
       await import("leaflet/dist/leaflet.css");
-      const { MapContainer, TileLayer, Marker, Polyline, Popup } = await import("react-leaflet");
-      // fix default icon
-      delete (L.Icon.Default.prototype as any)._getIconUrl;
+      const rl = await import("react-leaflet");
+      delete (L.Icon.Default.prototype as unknown as Record<string, unknown>)._getIconUrl;
       L.Icon.Default.mergeOptions({
         iconRetinaUrl: "https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon-2x.png",
         iconUrl: "https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon.png",
         shadowUrl: "https://unpkg.com/leaflet@1.9.4/dist/images/marker-shadow.png",
       });
-      setComp({ MapContainer, TileLayer, Marker, Polyline, Popup });
+      setComp(rl);
     })();
   }, []);
 
-  if (!Comp) return <div className="flex h-96 items-center justify-center"><Loader2 className="h-6 w-6 animate-spin text-accent" /></div>;
+  if (!Comp)
+    return (
+      <div className="flex h-96 items-center justify-center">
+        <Loader2 className="h-6 w-6 animate-spin text-accent" />
+      </div>
+    );
 
-  const { MapContainer, TileLayer, Marker, Polyline, Popup } = Comp;
-  const center: [number, number] = locations.length
-    ? [locations[locations.length - 1].latitude, locations[locations.length - 1].longitude]
-    : [31.6295, -7.9811]; // Marrakech default
+  const { MapContainer, TileLayer, Marker, Polyline, Popup, useMap } = Comp;
+  const latest = locations[locations.length - 1];
+  const newestMarker = markers[0];
+  const center: [number, number] = latest
+    ? [latest.latitude, latest.longitude]
+    : newestMarker
+      ? [newestMarker.lat, newestMarker.lng]
+      : [31.6295, -7.9811]; // Marrakech default
   const path = locations.map((l) => [l.latitude, l.longitude]) as [number, number][];
+
+  // The map follows the newest fix instead of staying where it opened.
+  function FollowLatest({ to }: { to: [number, number] }) {
+    const map = useMap();
+    const key = `${to[0]},${to[1]}`;
+    const prev = useRef("");
+    useEffect(() => {
+      if (prev.current && prev.current !== key) map.flyTo(to, Math.max(map.getZoom(), 13));
+      prev.current = key;
+    }, [key, map, to]);
+    return null;
+  }
 
   return (
     <div className="h-96 overflow-hidden rounded-xl" dir="ltr">
-      <MapContainer center={center} zoom={locations.length ? 13 : 6} style={{ height: "100%", width: "100%" }}>
+      <MapContainer
+        center={center}
+        zoom={latest || newestMarker ? 13 : 6}
+        style={{ height: "100%", width: "100%" }}
+      >
         <TileLayer
           attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
           url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
         />
+        <FollowLatest to={center} />
         {path.length > 1 && <Polyline positions={path} color="#3b82f6" weight={4} />}
-        {locations.length > 0 && (
+        {latest && (
           <Marker position={center}>
             <Popup>
-              آخر موقع<br />
-              {new Date(locations[locations.length - 1].recorded_at).toLocaleString("ar")}
+              آخر موقع
+              <br />
+              {new Date(latest.recorded_at).toLocaleString("ar")}
             </Popup>
           </Marker>
         )}
+        {markers.map((m, i) => (
+          <Marker key={i} position={[m.lat, m.lng]}>
+            <Popup>
+              {m.label}
+              <br />
+              {m.live ? "حي الآن" : "آخر موقع"}
+              {m.time ? ` — ${new Date(m.time).toLocaleString("ar")}` : ""}
+            </Popup>
+          </Marker>
+        ))}
       </MapContainer>
     </div>
   );
 }
 
-function AddLocationDialog({ trip, onClose, onSaved }: { trip: Trip; onClose: () => void; onSaved: () => void }) {
+function AddLocationDialog({
+  trip,
+  onClose,
+  onSaved,
+}: {
+  trip: Trip;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
   const [lat, setLat] = useState("");
   const [lng, setLng] = useState("");
   const [speed, setSpeed] = useState("");
@@ -237,22 +536,52 @@ function AddLocationDialog({ trip, onClose, onSaved }: { trip: Trip; onClose: ()
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" onClick={onClose}>
-      <div className="w-full max-w-md rounded-2xl bg-background p-6" onClick={(e) => e.stopPropagation()}>
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+      onClick={onClose}
+    >
+      <div
+        className="w-full max-w-md rounded-2xl bg-background p-6"
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="mb-4 flex items-center justify-between">
           <h2 className="text-lg font-bold">إضافة موقع GPS — {trip.trip_number}</h2>
-          <button onClick={onClose}><X className="h-5 w-5" /></button>
+          <button onClick={onClose}>
+            <X className="h-5 w-5" />
+          </button>
         </div>
         <div className="space-y-3">
-          <button onClick={useCurrent} className="flex w-full items-center justify-center gap-2 rounded-lg border border-accent bg-accent/10 py-2 text-sm font-semibold text-accent">
+          <button
+            onClick={useCurrent}
+            className="flex w-full items-center justify-center gap-2 rounded-lg border border-accent bg-accent/10 py-2 text-sm font-semibold text-accent"
+          >
             <MapPin className="h-4 w-4" /> استخدام موقعي الحالي
           </button>
           <div className="grid grid-cols-2 gap-2">
-            <input placeholder="Latitude" value={lat} onChange={(e) => setLat(e.target.value)} className="h-10 rounded-lg border border-border bg-background px-3 text-sm" />
-            <input placeholder="Longitude" value={lng} onChange={(e) => setLng(e.target.value)} className="h-10 rounded-lg border border-border bg-background px-3 text-sm" />
+            <input
+              placeholder="Latitude"
+              value={lat}
+              onChange={(e) => setLat(e.target.value)}
+              className="h-10 rounded-lg border border-border bg-background px-3 text-sm"
+            />
+            <input
+              placeholder="Longitude"
+              value={lng}
+              onChange={(e) => setLng(e.target.value)}
+              className="h-10 rounded-lg border border-border bg-background px-3 text-sm"
+            />
           </div>
-          <input placeholder="السرعة (كم/س) — اختياري" value={speed} onChange={(e) => setSpeed(e.target.value)} className="h-10 w-full rounded-lg border border-border bg-background px-3 text-sm" />
-          <button onClick={submit} disabled={saving} className="w-full rounded-lg bg-primary py-2 text-sm font-semibold text-primary-foreground disabled:opacity-50">
+          <input
+            placeholder="السرعة (كم/س) — اختياري"
+            value={speed}
+            onChange={(e) => setSpeed(e.target.value)}
+            className="h-10 w-full rounded-lg border border-border bg-background px-3 text-sm"
+          />
+          <button
+            onClick={submit}
+            disabled={saving}
+            className="w-full rounded-lg bg-primary py-2 text-sm font-semibold text-primary-foreground disabled:opacity-50"
+          >
             {saving ? "جارٍ الحفظ..." : "حفظ"}
           </button>
         </div>

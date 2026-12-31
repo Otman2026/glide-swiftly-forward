@@ -90,7 +90,7 @@ function GpsPage() {
     setSyncing(true);
     try {
       const r = await syncFn();
-      toast.success(`تمت المزامنة: ${r.updated} جهاز، ${r.inserted} نقطة مسار`);
+      toast.success(`تمت المزامنة: ${r.updated} جهاز محدّث، ${r.inserted} نقطة مسار جديدة${r.skipped ? `، ${r.skipped} بلا تغيير` : ""}`);
       load();
     } catch (e: any) {
       toast.error(e?.message ?? "فشل الاتصال بـ Traccar");
@@ -203,7 +203,7 @@ function GpsPage() {
                           : "bg-muted text-muted-foreground"
                       }`}
                     >
-                      {d.status}
+                      {d.status === "active" ? "نشط" : d.status === "maintenance" ? "صيانة" : "غير نشط"}
                     </span>
                   </td>
                   <td className="px-4 py-3 text-xs">
@@ -465,14 +465,15 @@ function TraccarSettingsDialog({ onClose }: { onClose: () => void }) {
       setTenantId(profile.tenant_id);
       const { data } = await supabase
         .from("traccar_configs")
-        .select("*")
+        .select("base_url,username,enabled,last_sync_at")
         .eq("tenant_id", profile.tenant_id)
         .maybeSingle();
       if (data) {
         setForm({
           base_url: data.base_url ?? "",
           username: data.username ?? "",
-          password: data.password ?? "",
+          // Password is never fetched to the browser; empty = keep stored.
+          password: "",
           enabled: data.enabled ?? true,
           last_sync_at: data.last_sync_at,
         });
@@ -485,13 +486,14 @@ function TraccarSettingsDialog({ onClose }: { onClose: () => void }) {
     if (!tenantId) return;
     if (!form.base_url.trim()) return toast.error("عنوان الخادم مطلوب");
     setSaving(true);
-    const payload = {
+    const payload: { tenant_id: string; base_url: string; username: string | null; enabled: boolean; password?: string } = {
       tenant_id: tenantId,
       base_url: form.base_url.trim().replace(/\/+$/, ""),
       username: form.username || null,
-      password: form.password || null,
       enabled: form.enabled,
     };
+    // Only overwrite the stored password when a new one is typed.
+    if (form.password) payload.password = form.password;
     const { error } = await supabase
       .from("traccar_configs")
       .upsert(payload, { onConflict: "tenant_id" });
@@ -553,9 +555,11 @@ function TraccarSettingsDialog({ onClose }: { onClose: () => void }) {
                   dir="ltr"
                 />
               </Field>
-              <Field label="كلمة السر">
+              <Field label="كلمة السر (اتركها فارغة للإبقاء على الحالية)">
                 <input
                   type="password"
+                  autoComplete="new-password"
+                  placeholder="••••••••"
                   value={form.password ?? ""}
                   onChange={(e) => setForm({ ...form, password: e.target.value })}
                   className="input"

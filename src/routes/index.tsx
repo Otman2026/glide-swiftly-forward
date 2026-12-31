@@ -197,7 +197,7 @@ function Landing() {
                   "سجل تدقيق Audit Log كامل",
                   "وضع القراءة فقط عند انتهاء الترخيص",
                   "تشفير البيانات الحساسة",
-                  "جاهز لدعم GPS و AI مستقبلاً",
+                  "تتبع GPS حي للمركبات والرحلات عبر Traccar",
                 ].map((f) => (
                   <div key={f} className="flex items-center gap-3">
                     <CheckCircle2 className="h-5 w-5 flex-shrink-0 text-success" />
