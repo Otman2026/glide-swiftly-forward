@@ -162,7 +162,7 @@ function RootComponent() {
     <QueryClientProvider client={queryClient}>
       {!online && (
         <div className="fixed inset-x-0 top-0 z-[100] bg-warning py-1.5 text-center text-xs font-bold text-warning-foreground">
-          وضع دون اتصال — التغييرات ستُزامَن عند عودة الشبكة
+          وضع دون اتصال — الحفظ يحتاج عودة الشبكة
         </div>
       )}
       <Outlet />

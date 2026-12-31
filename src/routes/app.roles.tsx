@@ -247,7 +247,7 @@ function RolesPage() {
           </div>
 
           <p className="mt-4 text-xs text-muted-foreground">
-            الصلاحيات مطبَّقة على قاعدة البيانات عبر Row-Level Security ودالة <code dir="ltr">has_module_permission()</code>.
+            تنبيه: المصفوفة محفوظة كإعداد، وإنفاذها الكامل في قاعدة البيانات مرحلة قادمة بعد نسخة احتياطية؛ العزل الحالي بين الشركات عبر RLS.
             مدير الشركة يتجاوز كل القيود. لإسناد أو إزالة دور من مستخدم استخدم صفحة{" "}
             <Link to="/app/users" className="text-accent underline">المستخدمين</Link>.
           </p>

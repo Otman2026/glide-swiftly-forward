@@ -154,7 +154,7 @@ function UsersPage() {
     const isDisabled = !!m.disabled_at;
     let reason: string | null = null;
     if (!isDisabled) {
-      reason = prompt("سبب التعطيل (اختياري):") ?? "";
+      reason = prompt("سبب التعطيل (اختياري):");
       if (reason === null) return;
     } else if (!confirm(`إعادة تفعيل ${m.full_name ?? m.email}؟`)) return;
     const { error } = await supabase.from("profiles").update({

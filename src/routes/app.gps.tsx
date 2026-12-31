@@ -64,7 +64,8 @@ function GpsPage() {
 
   const toggleArchive = async (d: Device) => {
     const archive = !d.archived_at;
-    const reason = archive ? window.prompt("سبب الأرشفة (اختياري):") ?? "" : "";
+    const reason = archive ? window.prompt("سبب الأرشفة (اختياري):") : "";
+    if (archive && reason === null) return;
     const { error } = await supabase
       .from("gps_devices")
       .update({

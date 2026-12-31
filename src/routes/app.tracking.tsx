@@ -43,9 +43,9 @@ function TrackingPage() {
       .from("trip_locations")
       .select("latitude,longitude,recorded_at,speed_kmh")
       .eq("trip_id", tripId)
-      .order("recorded_at", { ascending: true })
+      .order("recorded_at", { ascending: false })
       .limit(500);
-    setLocations((data ?? []) as Loc[]);
+    setLocations(((data ?? []) as Loc[]).slice().reverse());
   };
 
   useEffect(() => {
