@@ -9,7 +9,7 @@ export const generateInsights = createServerFn({ method: "POST" })
 
     // Aggregate compact summary of the tenant's data
     const [orders, expenses, fuel, maint, incidents, vehicles, customers] = await Promise.all([
-      supabase.from("transport_orders").select("total_amount,status,created_at"),
+      supabase.from("transport_orders").select("price,status,created_at"),
       supabase.from("expenses").select("amount,category"),
       supabase.from("fuel_logs").select("liters,cost"),
       supabase.from("maintenance_records").select("cost"),
@@ -22,7 +22,7 @@ export const generateInsights = createServerFn({ method: "POST" })
     const summary = {
       orders_total: orders.data?.length ?? 0,
       orders_delivered: orders.data?.filter((o: any) => o.status === "delivered").length ?? 0,
-      revenue_mad: sum(orders.data?.filter((o: any) => o.status === "delivered") ?? [], "total_amount"),
+      revenue_mad: sum(orders.data?.filter((o: any) => o.status === "delivered") ?? [], "price"),
       expenses_mad: sum(expenses.data, "amount"),
       fuel_liters: sum(fuel.data, "liters"),
       fuel_cost_mad: sum(fuel.data, "cost"),

@@ -5,75 +5,162 @@ import { StatCard } from "@/components/stat-card";
 import {
   Truck, Package, ClipboardList, Users, FileText, UserCog,
   Loader2, Route as RouteIcon, Warehouse,
-  Wallet, Receipt, Bell, AlertTriangle, TrendingUp, TrendingDown,
+  Wallet, Receipt, Bell, AlertTriangle, TrendingUp, TrendingDown, HandCoins, CircleDollarSign,
 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
+import {
+  accrualRevenue, collectedCash, customerReceivable, expenseByCategory,
+  monthlySeries, netProfit, operatingCost,
+} from "@/lib/accounting";
+import {
+  ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, Legend,
+  PieChart, Pie, Cell, CartesianGrid,
+} from "recharts";
 
 export const Route = createFileRoute("/app/")({ component: DashboardHome });
 
 type Stats = {
-  customers: number; contracts: number; vehicles: number; drivers: number;
-  orders: number; shipments: number; trips: number; warehouses: number;
-  revenue: number; expenses: number; unpaidInvoices: number;
+  customers: number; contracts: number; vehicles: number; vehiclesAvailable: number;
+  drivers: number; orders: number; shipments: number; trips: number; warehouses: number;
+  revenue: number; collected: number; receivable: number; expenses: number;
+  unpaidInvoices: number; paidInvoices: number;
+  series: ReturnType<typeof monthlySeries>;
+  categories: Array<[string, number]>;
 };
 type Notif = { id: string; title: string; message: string | null; severity: string; created_at: string; link: string | null };
+
+const CAT_LABEL: Record<string, string> = {
+  fuel: "الوقود", salary: "الرواتب", maintenance: "الصيانة", insurance: "التأمين",
+  tolls: "الرسوم الطرقية", other: "أخرى",
+};
+const PIE_COLORS = ["#0ea5e9", "#f59e0b", "#ef4444", "#22c55e", "#8b5cf6", "#64748b", "#ec4899"];
 
 function DashboardHome() {
   const [stats, setStats] = useState<Stats | null>(null);
   const [notifs, setNotifs] = useState<Notif[]>([]);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     (async () => {
       const opts = { count: "exact" as const, head: true };
-      const [c, ct, v, d, o, sh, tr, wh, invPaid, expAll, invUnpaid, notif] = await Promise.all([
-        supabase.from("customers").select("*", opts),
-        supabase.from("contracts").select("*", opts),
-        supabase.from("vehicles").select("*", opts),
-        supabase.from("drivers").select("*", opts),
-        supabase.from("transport_orders").select("*", opts),
-        supabase.from("shipments").select("*", opts),
-        supabase.from("trips").select("*", opts),
-        supabase.from("warehouses").select("*", opts),
-        supabase.from("invoices").select("total,paid_amount").in("status", ["paid", "partial", "sent"]),
-        supabase.from("expenses").select("amount"),
-        supabase.from("invoices").select("*", { count: "exact", head: true }).in("status", ["sent", "overdue", "partial"]),
-        supabase.from("notifications").select("id,title,message,severity,created_at,link").order("created_at", { ascending: false }).limit(5),
-      ]);
-      const revenue = (invPaid.data ?? []).reduce((s, r) => s + Number(r.paid_amount ?? 0), 0);
-      const expenses = (expAll.data ?? []).reduce((s, r) => s + Number(r.amount ?? 0), 0);
+      const [c, ct, v, va, d, o, sh, tr, wh, orders, invoices, expenses, fuel, maint, incidents, notif] =
+        await Promise.all([
+          supabase.from("customers").select("*", opts).is("archived_at", null),
+          supabase.from("contracts").select("*", opts),
+          supabase.from("vehicles").select("*", opts).is("archived_at", null),
+          supabase.from("vehicles").select("*", opts).is("archived_at", null).eq("status", "available"),
+          supabase.from("drivers").select("*", opts).is("archived_at", null),
+          supabase.from("transport_orders").select("*", opts),
+          supabase.from("shipments").select("*", opts),
+          supabase.from("trips").select("*", opts),
+          supabase.from("warehouses").select("*", opts),
+          supabase.from("transport_orders").select("price,status,currency,delivery_date,created_at,archived_at"),
+          supabase.from("invoices").select("total,paid_amount,status,archived_at"),
+          supabase.from("expenses").select("amount,category,expense_date,archived_at"),
+          supabase.from("fuel_logs").select("cost,fuel_date,created_at"),
+          supabase.from("maintenance_records").select("cost,status,completed_date,created_at"),
+          supabase.from("incidents").select("repair_cost"),
+          supabase.from("notifications").select("id,title,message,severity,created_at,link").order("created_at", { ascending: false }).limit(5),
+        ]);
+      const firstError = [orders, invoices, expenses, fuel, maint].find((r) => r.error)?.error;
+      if (firstError) setError(firstError.message);
+      const cost = operatingCost({
+        expenses: expenses.data as never, fuel: fuel.data as never,
+        maintenance: maint.data as never, incidents: incidents.data as never,
+      });
+      const inv = (invoices.data ?? []) as Array<{ status: string; archived_at: string | null }>;
       setStats({
-        customers: c.count ?? 0, contracts: ct.count ?? 0, vehicles: v.count ?? 0, drivers: d.count ?? 0,
-        orders: o.count ?? 0, shipments: sh.count ?? 0, trips: tr.count ?? 0, warehouses: wh.count ?? 0,
-        revenue, expenses, unpaidInvoices: invUnpaid.count ?? 0,
+        customers: c.count ?? 0, contracts: ct.count ?? 0,
+        vehicles: v.count ?? 0, vehiclesAvailable: va.count ?? 0,
+        drivers: d.count ?? 0, orders: o.count ?? 0, shipments: sh.count ?? 0,
+        trips: tr.count ?? 0, warehouses: wh.count ?? 0,
+        revenue: accrualRevenue(orders.data as never),
+        collected: collectedCash(invoices.data as never),
+        receivable: customerReceivable(invoices.data as never),
+        expenses: cost.total,
+        unpaidInvoices: inv.filter((i) => !i.archived_at && ["sent", "partial", "overdue"].includes(i.status)).length,
+        paidInvoices: inv.filter((i) => !i.archived_at && i.status === "paid").length,
+        series: monthlySeries(orders.data as never, expenses.data as never, fuel.data as never, maint.data as never),
+        categories: expenseByCategory(expenses.data as never, cost.fuel, cost.maintenance),
       });
       setNotifs(notif.data ?? []);
     })();
   }, []);
 
-  const profit = stats ? stats.revenue - stats.expenses : 0;
+  const profit = stats ? netProfit(stats.revenue, stats.expenses) : 0;
+  const fmt = (v: number) => v.toLocaleString("fr-MA", { maximumFractionDigits: 0 });
 
   return (
     <>
-      <PageHeader title="مرحباً بك في SAIFO TRANSPORT ERP" subtitle="نظرة عامة حية على عمليات شركتك" />
+      <PageHeader title="مرحباً بك في SAIFO TRANSPORT ERP" subtitle="نظرة عامة حية — الإيراد عند التسليم، والمحصّل من الفواتير، والتكلفة مرة واحدة" />
+      {error && (
+        <div className="mb-4 rounded-xl border border-destructive/30 bg-destructive/10 p-4 text-sm text-destructive">
+          تعذّر جلب بعض البيانات: {error}
+        </div>
+      )}
       {!stats ? (
         <div className="flex items-center justify-center py-24"><Loader2 className="h-8 w-8 animate-spin text-accent" /></div>
       ) : (
         <>
           <div className="mb-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            <StatCard label="الإيرادات المحصلة" value={stats.revenue} suffix="MAD" icon={Wallet} tone="success" to="/app/invoices" hint="من الفواتير المسددة" />
-            <StatCard label="المصروفات" value={stats.expenses} suffix="MAD" icon={Receipt} tone="danger" to="/app/finance" hint="إجمالي المدفوعات" />
-            <StatCard label="صافي الأرباح" value={profit} suffix="MAD" icon={profit >= 0 ? TrendingUp : TrendingDown} tone={profit >= 0 ? "brand" : "danger"} hint={profit >= 0 ? "ربحية إيجابية" : "خسارة تشغيلية"} />
-            <StatCard label="فواتير غير مدفوعة" value={stats.unpaidInvoices} icon={AlertTriangle} tone="warning" to="/app/invoices" hint="تحتاج متابعة تحصيل" />
+            <StatCard label="إجمالي المداخيل (مسلّمة)" value={fmt(stats.revenue)} suffix="MAD" icon={Wallet} tone="success" to="/app/orders" hint="طلبات مسلّمة HT" />
+            <StatCard label="المصاريف التشغيلية" value={fmt(stats.expenses)} suffix="MAD" icon={Receipt} tone="danger" to="/app/finance" hint="يدوي + وقود + صيانة مكتملة" />
+            <StatCard label="صافي الأرباح" value={fmt(profit)} suffix="MAD" icon={profit >= 0 ? TrendingUp : TrendingDown} tone={profit >= 0 ? "brand" : "danger"} hint={profit >= 0 ? "ربحية إيجابية" : "خسارة تشغيلية"} />
+            <StatCard label="المحصّل من العملاء" value={fmt(stats.collected)} suffix="MAD" icon={HandCoins} tone="info" to="/app/invoices" hint="أداء فواتير فعلي" />
+            <StatCard label="مستحقات العملاء" value={fmt(stats.receivable)} suffix="MAD" icon={CircleDollarSign} tone="warning" to="/app/invoices" hint="فواتير صادرة غير مؤداة" />
+            <StatCard label="فواتير غير مؤداة" value={stats.unpaidInvoices} icon={AlertTriangle} tone="warning" to="/app/invoices" hint={`مؤداة: ${stats.paidInvoices}`} />
+            <StatCard label="المركبات المتاحة" value={`${stats.vehiclesAvailable} / ${stats.vehicles}`} icon={Truck} tone="brand" to="/app/vehicles" hint="متاحة من الأسطول" />
+            <StatCard label="الرحلات" value={stats.trips} icon={RouteIcon} tone="info" to="/app/trips" />
+          </div>
+
+          <div className="mb-6 grid gap-4 lg:grid-cols-3">
+            <div className="rounded-2xl border border-border bg-card p-5 shadow-sm lg:col-span-2">
+              <div className="mb-3 text-sm font-bold">تطور المداخيل والمصاريف — آخر 6 أشهر</div>
+              <div className="h-64" dir="ltr">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={stats.series}>
+                    <CartesianGrid strokeDasharray="3 3" />
+                    <XAxis dataKey="month" fontSize={11} />
+                    <YAxis fontSize={11} />
+                    <Tooltip formatter={(v: number) => `${fmt(v)} MAD`} />
+                    <Legend />
+                    <Bar dataKey="revenue" name="المداخيل" fill="#22c55e" radius={[4, 4, 0, 0]} />
+                    <Bar dataKey="expenses" name="المصاريف" fill="#ef4444" radius={[4, 4, 0, 0]} />
+                    <Bar dataKey="profit" name="الربح" fill="#0ea5e9" radius={[4, 4, 0, 0]} />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            </div>
+            <div className="rounded-2xl border border-border bg-card p-5 shadow-sm">
+              <div className="mb-3 text-sm font-bold">توزيع المصاريف حسب النوع</div>
+              {stats.categories.length === 0 ? (
+                <p className="py-10 text-center text-sm text-muted-foreground">لا مصاريف مسجلة بعد</p>
+              ) : (
+                <div className="h-64" dir="ltr">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <PieChart>
+                      <Pie
+                        data={stats.categories.map(([k, v]) => ({ name: CAT_LABEL[k] ?? k, value: v }))}
+                        dataKey="value" nameKey="name" outerRadius={80} label
+                      >
+                        {stats.categories.map((_, i) => (
+                          <Cell key={i} fill={PIE_COLORS[i % PIE_COLORS.length]} />
+                        ))}
+                      </Pie>
+                      <Tooltip formatter={(v: number) => `${fmt(v)} MAD`} />
+                    </PieChart>
+                  </ResponsiveContainer>
+                </div>
+              )}
+            </div>
           </div>
 
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <StatCard label="العملاء" value={stats.customers} icon={Users} tone="success" to="/app/customers" />
             <StatCard label="العقود" value={stats.contracts} icon={FileText} tone="info" to="/app/contracts" />
-            <StatCard label="المركبات" value={stats.vehicles} icon={Truck} tone="brand" to="/app/vehicles" />
             <StatCard label="السائقون" value={stats.drivers} icon={UserCog} tone="info" to="/app/drivers" />
             <StatCard label="أوامر النقل" value={stats.orders} icon={ClipboardList} tone="warning" to="/app/orders" />
             <StatCard label="الشحنات" value={stats.shipments} icon={Package} tone="brand" to="/app/shipments" />
-            <StatCard label="الرحلات" value={stats.trips} icon={RouteIcon} tone="info" to="/app/trips" />
             <StatCard label="المستودعات" value={stats.warehouses} icon={Warehouse} tone="success" to="/app/warehouses" />
           </div>
 

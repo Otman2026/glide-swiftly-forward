@@ -16,7 +16,7 @@ const ENTITIES: Entity[] = [
   { key: "vehicles", table: "vehicles", label: "المركبات", label_col: "plate_number", secondary_col: "brand" },
   { key: "employees", table: "employees", label: "الموظفون", label_col: "full_name", secondary_col: "position" },
   { key: "contracts", table: "contracts", label: "العقود", label_col: "id" },
-  { key: "invoices", table: "invoices", label: "الفواتير", label_col: "invoice_number", secondary_col: "total_amount" },
+  { key: "invoices", table: "invoices", label: "الفواتير", label_col: "invoice_number", secondary_col: "total" },
   { key: "trips", table: "trips", label: "الرحلات", label_col: "trip_number" },
   { key: "transport_orders", table: "transport_orders", label: "أوامر النقل", label_col: "order_number" },
   { key: "expenses", table: "expenses", label: "المصاريف", label_col: "description", secondary_col: "amount" },

@@ -129,7 +129,7 @@ function ReportsPage() {
   const pnl = useMemo(() => {
     if (!data) return null;
     const revenue = sum(data.orders.filter((o) => o.status === "delivered"), "price");
-    const expenses = sum(data.expenses, "amount");
+    const expenses = sum(data.expenses.filter((e: any) => e.category !== "fuel" && e.category !== "maintenance"), "amount");
     const fuel = sum(data.fuel, "cost");
     const maint = sum(data.maintenance, "cost");
     const inc = sum(data.incidents, "repair_cost");

@@ -116,7 +116,16 @@ function ShipmentsPage() {
 
   const onQuickStatus = async (id: string, status: Status) => {
     const { error } = await supabase.from("shipments").update({ status }).eq("id", id);
-    if (error) toast.error(error.message); else { toast.success("تم تحديث الحالة"); load(); }
+    if (error) return toast.error(error.message);
+    // Link: delivering a shipment delivers its transport order (revenue enters once).
+    const shipment = rows.find((r) => r.id === id);
+    if (status === "delivered" && shipment?.order_id) {
+      await supabase.from("transport_orders")
+        .update({ status: "delivered", delivery_date: new Date().toISOString().slice(0, 10) })
+        .eq("id", shipment.order_id).neq("status", "delivered");
+    }
+    toast.success("تم تحديث الحالة وانعكس على الطلب");
+    load();
   };
 
   const onDelete = async (id: string) => {
