@@ -2,6 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { PageHeader } from "@/components/dashboard-layout";
 import { supabase } from "@/integrations/supabase/client";
+import { fetchOwnTenantId } from "@/lib/company";
 import { ExportBar } from "@/components/export-bar";
 import { Radio, Plus, Loader2, X, Trash2, Pencil, CheckCircle2, XCircle, Settings, RefreshCw, Download } from "lucide-react";
 import { toast } from "sonner";
@@ -295,10 +296,7 @@ function DeviceDialog({
   const save = async () => {
     if (!form.device_serial.trim()) return toast.error("الرقم التسلسلي مطلوب");
     setSaving(true);
-    const { data: profile } = await supabase
-      .from("profiles")
-      .select("tenant_id")
-      .maybeSingle();
+    const profile = { tenant_id: await fetchOwnTenantId() };
     if (!profile?.tenant_id) {
       setSaving(false);
       return toast.error("لا توجد شركة مرتبطة");
@@ -456,7 +454,7 @@ function TraccarSettingsDialog({ onClose }: { onClose: () => void }) {
 
   useEffect(() => {
     (async () => {
-      const { data: profile } = await supabase.from("profiles").select("tenant_id").maybeSingle();
+      const profile = { tenant_id: await fetchOwnTenantId() };
       if (!profile?.tenant_id) {
         toast.error("لا توجد شركة مرتبطة");
         onClose();

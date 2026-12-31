@@ -8,6 +8,7 @@ import { applyPrintBrand } from "@/lib/company";
 import { evaluateAccess, type AccessDecision } from "@/lib/access";
 import { lockBiometric } from "@/lib/biometric";
 import { supabase } from "@/integrations/supabase/client";
+import { signOutAndGoToAuth } from "@/lib/sign-out";
 
 export const Route = createFileRoute("/app")({
   component: AppGate,
@@ -154,11 +155,7 @@ function AppGate() {
                 <KeyRound className="h-5 w-5" /> إدخال رمز التفعيل
               </Link>
               <button
-                onClick={async () => {
-                  lockBiometric();
-                  await supabase.auth.signOut();
-                  navigate({ to: "/auth" });
-                }}
+                onClick={() => { void signOutAndGoToAuth(); }}
                 className="flex h-11 w-full items-center justify-center gap-2 rounded-lg text-sm font-semibold text-muted-foreground hover:bg-secondary"
               >
                 <LogOut className="h-4 w-4" /> تسجيل الخروج

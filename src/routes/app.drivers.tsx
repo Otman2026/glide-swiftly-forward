@@ -9,6 +9,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
+import { fetchOwnTenantId } from "@/lib/company";
 import { DocumentsDialog } from "@/components/documents-dialog";
 import { exportToCSV } from "@/lib/csv";
 import { printHTML, esc } from "@/lib/print";
@@ -85,7 +86,7 @@ function DriversPage() {
       if (error) return toast.error(error.message);
       toast.success("تم التحديث");
     } else {
-      const { data: profile } = await supabase.from("profiles").select("tenant_id").maybeSingle();
+      const profile = { tenant_id: await fetchOwnTenantId() };
       if (!profile?.tenant_id) { toast.error("لا توجد شركة"); setSaving(false); return; }
       const { error } = await supabase.from("drivers").insert({ ...payload, tenant_id: profile.tenant_id });
       setSaving(false);

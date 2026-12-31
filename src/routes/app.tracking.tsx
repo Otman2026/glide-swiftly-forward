@@ -2,6 +2,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { PageHeader } from "@/components/dashboard-layout";
 import { supabase } from "@/integrations/supabase/client";
+import { fetchOwnTenantId } from "@/lib/company";
 import {
   MapPin,
   Loader2,
@@ -516,7 +517,7 @@ function AddLocationDialog({
   const submit = async () => {
     if (!lat || !lng) return toast.error("أدخل الإحداثيات");
     setSaving(true);
-    const { data: profile } = await supabase.from("profiles").select("tenant_id").maybeSingle();
+    const profile = { tenant_id: await fetchOwnTenantId() };
     if (!profile?.tenant_id) {
       toast.error("لا توجد شركة");
       setSaving(false);

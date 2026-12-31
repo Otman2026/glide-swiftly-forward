@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
+import { fetchOwnTenantId } from "@/lib/company";
 import { SearchInput, matchQuery } from "@/components/search-input";
 
 export const Route = createFileRoute("/app/documents")({
@@ -74,7 +75,7 @@ function DocumentsPage() {
     const file = fileRef.current?.files?.[0];
     if (!file) { toast.error("اختر ملفاً"); return; }
     setSaving(true);
-    const { data: profile } = await supabase.from("profiles").select("tenant_id").maybeSingle();
+    const profile = { tenant_id: await fetchOwnTenantId() };
     if (!profile?.tenant_id) { toast.error("لا توجد شركة"); setSaving(false); return; }
     const path = `${profile.tenant_id}/${crypto.randomUUID()}-${file.name}`;
     const up = await supabase.storage.from("documents").upload(path, file);

@@ -11,6 +11,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
+import { fetchOwnTenantId } from "@/lib/company";
 import { exportToCSV } from "@/lib/csv";
 import { printHTML, esc } from "@/lib/print";
 import { ExportBar } from "@/components/export-bar";
@@ -84,7 +85,7 @@ function TripsPage() {
   const onCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
-    const { data: profile } = await supabase.from("profiles").select("tenant_id").maybeSingle();
+    const profile = { tenant_id: await fetchOwnTenantId() };
     if (!profile?.tenant_id) { toast.error("لا توجد شركة"); setSaving(false); return; }
     const scope = scopeFor(form.origin_country, form.destination_country, form.origin_city, form.destination_city);
     const { error } = await supabase.from("trips").insert({

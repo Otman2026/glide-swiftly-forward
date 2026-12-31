@@ -13,6 +13,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
+import { fetchOwnTenantId } from "@/lib/company";
 import { exportToCSV } from "@/lib/csv";
 import { printHTML, esc } from "@/lib/print";
 import { SearchInput, matchQuery } from "@/components/search-input";
@@ -47,7 +48,7 @@ function HRPage() {
 
   const load = async () => {
     setLoading(true);
-    const { data: profile } = await supabase.from("profiles").select("tenant_id").maybeSingle();
+    const profile = { tenant_id: await fetchOwnTenantId() };
     setTenantId(profile?.tenant_id ?? null);
     const [e, a, l, p] = await Promise.all([
       supabase.from("employees").select("*").is("archived_at", null).order("created_at", { ascending: false }),

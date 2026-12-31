@@ -23,6 +23,7 @@ import {
 } from "@/components/ui/select";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
+import { fetchOwnTenantId } from "@/lib/company";
 
 export const Route = createFileRoute("/app/finance")({
   component: FinancePage,
@@ -86,7 +87,7 @@ function FinancePage() {
   const onCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
-    const { data: profile } = await supabase.from("profiles").select("tenant_id").maybeSingle();
+    const profile = { tenant_id: await fetchOwnTenantId() };
     if (!profile?.tenant_id) { toast.error("لا توجد شركة"); setSaving(false); return; }
     const { error } = await supabase.from("expenses").insert({
       tenant_id: profile.tenant_id,
