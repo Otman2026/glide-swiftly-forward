@@ -285,7 +285,7 @@ export function DashboardLayout() {
               <Truck className="h-5 w-5 text-white" strokeWidth={2.5} />
             </div>
             <div>
-              <div className="text-sm font-black leading-tight">{brandName} <span dir="ltr" className="text-[10px] font-bold text-accent">v8</span></div>
+              <div className="text-sm font-black leading-tight">{brandName} <span dir="ltr" className="text-[10px] font-bold text-accent">v9</span></div>
               {brandTagline && (
                 <div className="-mt-0.5 text-[10px] font-bold tracking-widest text-accent">
                   {brandTagline}

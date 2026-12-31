@@ -64,3 +64,26 @@ describe("Traccar URL safety", () => {
     expect(traccarUrlError("not a url")).toContain("غير صالح");
   });
 });
+
+import { normalizeTraccarBaseUrl, diagnoseSync } from "./traccar-match";
+describe("normalizeTraccarBaseUrl", () => {
+  test("corrects client ingestion address to API address", () => {
+    expect(normalizeTraccarBaseUrl("http://demo.traccar.org:5055")).toEqual({
+      url: "https://demo.traccar.org", corrected: true,
+    });
+    expect(normalizeTraccarBaseUrl("https://demo.traccar.org")).toEqual({
+      url: "https://demo.traccar.org", corrected: false,
+    });
+  });
+});
+describe("diagnoseSync", () => {
+  test("names device missing on server", () => {
+    const d = diagnoseSync({ updated: 0, positionsCount: 0, missingLocalIds: ["66062429"], noPositionIds: [], serverHost: "demo.traccar.org" });
+    expect(d.code).toBe("GPS-DEV-01");
+    expect(d.message).toContain("66062429");
+  });
+  test("names no positions yet", () => {
+    const d = diagnoseSync({ updated: 0, positionsCount: 0, missingLocalIds: [], noPositionIds: ["66062429"], serverHost: "demo.traccar.org" });
+    expect(d.code).toBe("GPS-POS-01");
+  });
+});
