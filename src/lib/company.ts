@@ -86,3 +86,48 @@ export async function applyPrintBrand(): Promise<CompanySettings | null> {
   });
   return c;
 }
+
+export type OwnAccountState = { tenantId: string | null; isSystemOwner: boolean };
+
+/** Own tenant + whether the signed-in user is the system owner. */
+export async function fetchOwnAccountState(): Promise<OwnAccountState> {
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return { tenantId: null, isSystemOwner: false };
+  const [{ data: profile }, { data: sys }] = await Promise.all([
+    supabase.from("profiles").select("tenant_id").eq("id", user.id).maybeSingle(),
+    supabase.rpc("is_system_owner", { _user_id: user.id }),
+  ]);
+  return { tenantId: profile?.tenant_id ?? null, isSystemOwner: !!sys };
+}
+
+/**
+ * The seeded system owner has no tenant, and every insert policy requires
+ * tenant_id = get_user_tenant(uid), so the owner could not save anything.
+ * Create the owner's own company (name entered by the owner, no fake data)
+ * and link the profile to it. RLS already allows the system owner to insert
+ * tenants and update their own profile; no schema change needed.
+ */
+export async function createAndLinkOwnCompany(name: string): Promise<string> {
+  const clean = name.trim();
+  if (!clean) throw new Error("اكتب اسم شركتك ثم اضغط إنشاء وربط");
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) throw new Error("AUTH-01");
+  const existing = await fetchOwnTenantId();
+  if (existing) return existing;
+  const slugBase = clean.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "company";
+  const slug = `${slugBase}-${user.id.slice(0, 8)}`;
+  const { data: tenant, error: tenantError } = await supabase
+    .from("tenants")
+    .insert({ name: clean, slug, status: "active", contact_email: user.email ?? null })
+    .select("id")
+    .single();
+  if (tenantError) throw tenantError;
+  const { error: profileError } = await supabase
+    .from("profiles")
+    .update({ tenant_id: tenant.id })
+    .eq("id", user.id);
+  if (profileError) throw profileError;
+  // Company-admin role inside own company (system_owner stays untouched).
+  await supabase.from("user_roles").insert({ user_id: user.id, tenant_id: tenant.id, role: "company_admin" });
+  return tenant.id;
+}
