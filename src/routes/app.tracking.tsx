@@ -61,6 +61,8 @@ function TrackingPage() {
   const [locations, setLocations] = useState<Loc[]>([]);
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
+  const [diag, setDiag] = useState<{ code: string; message: string } | null>(null);
+  const [phoneTesting, setPhoneTesting] = useState<string | null>(null);
   const [addOpen, setAddOpen] = useState(false);
   const syncFn = useServerFn(syncTraccarPositions);
   const selectedRef = useRef<Trip | null>(null);
@@ -120,13 +122,43 @@ function TrackingPage() {
     setSyncing(true);
     try {
       const r = await syncFn();
-      toast.success(`تمت المزامنة: ${r.updated} جهاز محدّث، ${r.inserted} نقطة مسار جديدة`);
+      setDiag({ code: r.code, message: r.message });
+      if (r.updated > 0) toast.success(r.message);
+      else toast.warning(r.message);
       await loadAll(true);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "فشل الاتصال بـ Traccar");
+      const msg = e instanceof Error ? e.message : "فشل الاتصال بـ Traccar";
+      setDiag({ code: msg.split(":")[0], message: msg });
+      toast.error(msg);
     } finally {
       setSyncing(false);
     }
+  };
+
+  // Working check with no external account: this phone's own GPS writes
+  // the device last position, proving map + display end to end.
+  const phoneSelfTest = (d: Device) => {
+    if (!navigator.geolocation) return toast.error("الموقع الجغرافي غير مدعوم في هذا الجهاز");
+    setPhoneTesting(d.id);
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        const { error } = await supabase
+          .from("gps_devices")
+          .update({
+            last_latitude: pos.coords.latitude,
+            last_longitude: pos.coords.longitude,
+            last_seen_at: new Date().toISOString(),
+            status: "active",
+          })
+          .eq("id", d.id);
+        setPhoneTesting(null);
+        if (error) return toast.error(`تعذّر حفظ موقع الفحص: ${error.message}`);
+        toast.success("ظهر موقع هذا الهاتف على الخريطة — العرض يعمل. موقع Traccar يأتي بالمزامنة بعد إنشاء الجهاز على خادمه.");
+        loadAll(true);
+      },
+      () => { setPhoneTesting(null); toast.error("تعذّر جلب موقع هذا الهاتف — اسمح بالموقع للمتصفح ثم أعد المحاولة"); },
+      { enableHighAccuracy: true, timeout: 15000 },
+    );
   };
 
   const linked = !!cfg?.enabled;
@@ -217,6 +249,20 @@ function TrackingPage() {
             <li>ارجع هنا واضغط «مزامنة الآن» فيظهر أحدث موقع لكل مركبة بوقته.</li>
           </ol>
         )}
+        {diag && (
+          <div className={`mt-3 rounded-xl border p-3 text-sm ${diag.code === "GPS-OK" ? "border-success/40 bg-success/10" : "border-warning/40 bg-warning/10"}`}>
+            <span className="font-mono text-xs font-bold" dir="ltr">{diag.code}</span>
+            <p className="mt-1">{diag.message}</p>
+          </div>
+        )}
+        {devices.length > 0 && deviceMarkers.length === 0 && (
+          <ol className="mt-3 list-decimal space-y-1 ps-5 text-sm text-muted-foreground">
+            <li>إرسال الهاتف إلى demo.traccar.org:5055 لا يكفي وحده: يلزم حساب على موقع Traccar وجهاز مسجل فيه بنفس المعرّف.</li>
+            <li>ادخل https://demo.traccar.org وأنشئ حسابًا، ثم أضف جهازًا بمعرّف uniqueId مطابق لمعرّف جهازك هنا.</li>
+            <li>في أجهزة GPS ← إعدادات: العنوان https://demo.traccar.org وبيانات حساب Traccar نفسه داخل التطبيق فقط، اختبار ثم حفظ وتفعيل.</li>
+            <li>من الهاتف الثاني أرسل الموقع، ثم هنا «مزامنة الآن». أو افحص العرض فورًا بزر «فحص بموقع هذا الهاتف» على بطاقة الجهاز.</li>
+          </ol>
+        )}
         {linked && devices.length === 0 && (
           <p className="mt-2 text-sm text-muted-foreground">
             الربط مفعّل لكن لا أجهزة مسجلة بعد — أضف جهازًا من{" "}
@@ -294,6 +340,15 @@ function TrackingPage() {
                             : "زامِن بعد الربط ليظهر الموقع"}
                           {trip ? ` • رحلة ${trip.trip_number}` : " • بلا رحلة نشطة"}
                         </div>
+                        <span
+                          role="button"
+                          tabIndex={0}
+                          onClick={(e) => { e.stopPropagation(); phoneSelfTest(d); }}
+                          className="mt-2 inline-flex items-center gap-1 rounded-lg border border-accent bg-accent/10 px-2 py-1 text-xs font-semibold text-accent"
+                        >
+                          <MapPin className="h-3 w-3" />
+                          {phoneTesting === d.id ? "جارٍ جلب الموقع..." : "فحص بموقع هذا الهاتف"}
+                        </span>
                       </button>
                     );
                   })}

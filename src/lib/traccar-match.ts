@@ -79,3 +79,70 @@ export function traccarUrlError(raw: string): string | null {
   }
   return null;
 }
+
+/**
+ * Traccar Client sends positions to an ingestion port (e.g.
+ * http://demo.traccar.org:5055), but the REST API lives on the web
+ * address (https://demo.traccar.org). Users paste the client address
+ * into the app settings, so normalise it instead of failing silently.
+ */
+export function normalizeTraccarBaseUrl(raw: string): { url: string; corrected: boolean } {
+  const trimmed = raw.trim().replace(/\/+$/, "");
+  try {
+    const parsed = new URL(trimmed);
+    const ingestionPorts = ["5055", "8082"];
+    if (parsed.protocol === "http:" || ingestionPorts.includes(parsed.port)) {
+      parsed.protocol = "https:";
+      if (ingestionPorts.includes(parsed.port)) parsed.port = "";
+      parsed.pathname = parsed.pathname.replace(/\/api\/?$/, "");
+      return { url: parsed.toString().replace(/\/+$/, ""), corrected: true };
+    }
+    if (/\/api\/?$/.test(parsed.pathname)) {
+      parsed.pathname = parsed.pathname.replace(/\/api\/?$/, "");
+      return { url: parsed.toString().replace(/\/+$/, ""), corrected: true };
+    }
+  } catch {
+    return { url: trimmed, corrected: false };
+  }
+  return { url: trimmed, corrected: false };
+}
+
+export type SyncDiagnosis = { code: string; message: string };
+
+/** Precise Arabic reason when a sync produced zero new locations. */
+export function diagnoseSync(input: {
+  updated: number;
+  positionsCount: number;
+  missingLocalIds: string[];
+  noPositionIds: string[];
+  serverHost: string;
+}): SyncDiagnosis {
+  if (input.updated > 0)
+    return { code: "GPS-OK", message: `وصل ${input.updated} موقع جديد من ${input.serverHost}` };
+  if (input.missingLocalIds.length > 0)
+    return {
+      code: "GPS-DEV-01",
+      message:
+        `الجهاز ${input.missingLocalIds.join("، ")} غير موجود على خادم Traccar (${input.serverHost}) ` +
+        `بحسابك الحالي. إرسال الهاتف وحده لا ينشئ الجهاز: ادخل موقع Traccar بنفس الحساب، ` +
+        `أضف جهازًا هناك بنفس المعرّف uniqueId، ثم زامِن هنا من جديد.`,
+    };
+  if (input.noPositionIds.length > 0 && input.positionsCount === 0)
+    return {
+      code: "GPS-POS-01",
+      message:
+        `الجهاز موجود على الخادم لكن لا مواقع مرسلة بعد. في Traccar Client تأكد أن عنوان الخادم ` +
+        `هو ${input.serverHost}:5055 وأن المعرّف مطابق، وفعّل التتبع واضغط Envoyer la position، ثم زامِن.`,
+    };
+  if (input.positionsCount > 0)
+    return {
+      code: "GPS-POS-02",
+      message:
+        `وصلت ${input.positionsCount} مواقع من الخادم لكنها ليست أحدث من آخر موقع مسجل، ` +
+        `أو لا تطابق أجهزتك. تحرك بالهاتف ثم أرسل الموقع وزامِن من جديد.`,
+    };
+  return {
+    code: "GPS-POS-01",
+    message: "لا مواقع على الخادم بعد — أرسل موقع الهاتف من Traccar Client ثم زامِن.",
+  };
+}

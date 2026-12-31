@@ -6,6 +6,8 @@ import {
   statusForFix,
   isNewerFix,
   traccarUrlError,
+  normalizeTraccarBaseUrl,
+  diagnoseSync,
   type LocalGpsDevice,
   type RemoteTraccarDevice,
 } from "./traccar-match";
@@ -37,7 +39,11 @@ async function traccarGet<T>(
     throw new Error("تعذّر الاتصال بخادم Traccar — تحقق من العنوان والشبكة");
   }
   if (!res.ok)
-    throw new Error(`رفض خادم Traccar الطلب (HTTP ${res.status}) — تحقق من بيانات الدخول`);
+    throw new Error(
+      res.status === 401 || res.status === 403
+        ? "GPS-AUTH-01: خادم Traccar رفض الدخول — لا حساب بهذه البيانات على هذا الخادم أو كلمة السر خاطئة. أنشئ حسابًا على موقع Traccar نفسه وأدخل بياناته هنا داخل التطبيق فقط."
+        : `رفض خادم Traccar الطلب (HTTP ${res.status}) — تحقق من العنوان وبيانات الدخول`,
+    );
   return (await res.json()) as T;
 }
 
@@ -60,12 +66,16 @@ export const syncTraccarPositions = createServerFn({ method: "POST" })
       .eq("tenant_id", tenantId)
       .maybeSingle();
     if (!cfg || !cfg.enabled)
-      throw new Error("ربط Traccar غير مُفعّل — فعّله من أجهزة GPS ← إعدادات");
+      throw new Error(
+        "GPS-CFG-01: ربط Traccar غير مضبوط في التطبيق بعد، فلا حساب يقرأ مواقع الهاتف. " +
+          "من أجهزة GPS ← إعدادات: العنوان https://demo.traccar.org واسم المستخدم وكلمة السر " +
+          "لحسابك على موقع Traccar نفسه (تُدخل داخل التطبيق فقط)، ثم اختبار وحفظ وتفعيل، ثم مزامنة.",
+      );
     if (!cfg.base_url) throw new Error("عنوان خادم Traccar مفقود — أدخله من أجهزة GPS ← إعدادات");
     const urlError = traccarUrlError(cfg.base_url);
     if (urlError) throw new Error(urlError);
 
-    const baseUrl = cfg.base_url.replace(/\/+$/, "");
+    const baseUrl = normalizeTraccarBaseUrl(cfg.base_url).url;
     const headers = authHeaders(cfg.username, cfg.password);
 
     // Remote device list lets a locally typed uniqueId match positions that
@@ -153,7 +163,40 @@ export const syncTraccarPositions = createServerFn({ method: "POST" })
       .update({ last_sync_at: new Date().toISOString() })
       .eq("tenant_id", tenantId);
 
-    return { updated, inserted, skipped, total: positions.length };
+    const remoteKeys = new Set<string>();
+    for (const r of remoteDevices) {
+      remoteKeys.add(String(r.id));
+      if (r.uniqueId) remoteKeys.add(String(r.uniqueId));
+    }
+    const positionDeviceIds = new Set(positions.map((p) => String(p.deviceId)));
+    const missingLocalIds: string[] = [];
+    const noPositionIds: string[] = [];
+    for (const d of (devices ?? []) as LocalGpsDevice[]) {
+      const key = d.traccar_device_id?.trim();
+      if (!key) continue;
+      if (!remoteKeys.has(key)) missingLocalIds.push(key);
+      else {
+        const remote = remoteDevices.find(
+          (r) => String(r.id) === key || String(r.uniqueId ?? "") === key,
+        );
+        if (remote && !positionDeviceIds.has(String(remote.id))) noPositionIds.push(key);
+      }
+    }
+    let serverHost = baseUrl;
+    try { serverHost = new URL(baseUrl).hostname; } catch { /* keep */ }
+    const diagnosis = diagnoseSync({
+      updated,
+      positionsCount: positions.length,
+      missingLocalIds,
+      noPositionIds,
+      serverHost,
+    });
+    return {
+      updated, inserted, skipped, total: positions.length,
+      remoteCount: remoteDevices.length,
+      missingLocalIds, noPositionIds, serverHost,
+      code: diagnosis.code, message: diagnosis.message,
+    };
   });
 
 export const testTraccarConnection = createServerFn({ method: "POST" })
@@ -162,9 +205,10 @@ export const testTraccarConnection = createServerFn({ method: "POST" })
     (data: unknown) => data as { base_url: string; username?: string; password?: string },
   )
   .handler(async ({ data, context }) => {
-    const urlError = traccarUrlError(data.base_url);
+    const normalized = normalizeTraccarBaseUrl(data.base_url);
+    const urlError = traccarUrlError(normalized.url);
     if (urlError) throw new Error(urlError);
-    const baseUrl = data.base_url.replace(/\/+$/, "");
+    const baseUrl = normalized.url;
 
     // An empty password field means "keep the stored one": it is read here on
     // the server only and never sent to the browser.
@@ -189,5 +233,5 @@ export const testTraccarConnection = createServerFn({ method: "POST" })
     const devices = await traccarGet<
       Array<{ id: number; name: string; uniqueId: string; status: string }>
     >(baseUrl, "/api/devices", authHeaders(data.username, password));
-    return { count: devices.length, devices: devices.slice(0, 100) };
+    return { count: devices.length, devices: devices.slice(0, 100), correctedUrl: normalized.corrected ? baseUrl : null };
   });

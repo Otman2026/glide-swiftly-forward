@@ -512,7 +512,7 @@ function TraccarSettingsDialog({ onClose }: { onClose: () => void }) {
         },
       });
       setRemoteDevices(r.devices);
-      toast.success(`اتصال ناجح — ${r.count} جهاز في Traccar`);
+      toast.success(`اتصال ناجح — ${r.count} جهاز في Traccar${r.correctedUrl ? ` (صُحّح العنوان إلى ${r.correctedUrl})` : ""}${r.count === 0 ? " — لا أجهزة على الخادم بعد: أضف جهازًا في موقع Traccar بنفس المعرّف" : ""}`);
     } catch (e: any) {
       toast.error(e?.message ?? "فشل الاتصال");
     } finally {
@@ -535,6 +535,12 @@ function TraccarSettingsDialog({ onClose }: { onClose: () => void }) {
           </div>
         ) : (
           <div className="grid gap-3">
+            <div className="rounded-xl border border-border bg-secondary/40 p-3 text-sm text-muted-foreground">
+              للفحص بالهاتف: أنشئ حسابًا على https://demo.traccar.org وأضف فيه جهازًا
+              بمعرّف uniqueId مطابق لمعرّف جهازك هنا، ثم أدخل هنا العنوان
+              https://demo.traccar.org وبيانات ذلك الحساب داخل التطبيق فقط.
+              عنوان الإرسال في Traccar Client يبقى demo.traccar.org:5055، وهو مختلف عن عنوان القراءة هنا.
+            </div>
             <Field label="عنوان خادم Traccar *">
               <input
                 value={form.base_url}
