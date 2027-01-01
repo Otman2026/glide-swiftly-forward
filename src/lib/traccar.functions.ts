@@ -11,6 +11,14 @@ import {
   type LocalGpsDevice,
   type RemoteTraccarDevice,
 } from "./traccar-match";
+import {
+  detectMovement,
+  detectLongStop,
+  routeDistanceKm,
+  isAutoTripNotes,
+  AUTO_TRIP_MARKER,
+  type GpsPoint,
+} from "./auto-trip";
 
 type TraccarPosition = {
   deviceId: number;
@@ -49,7 +57,9 @@ async function traccarGet<T>(
 
 export const syncTraccarPositions = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .handler(async ({ context }) => {
+  .inputValidator((data: unknown) => (data ?? {}) as { autoTrip?: boolean })
+  .handler(async ({ data, context }) => {
+    const autoTrip = data?.autoTrip !== false;
     const { supabase, userId } = context;
 
     const { data: profile } = await supabase
@@ -87,7 +97,7 @@ export const syncTraccarPositions = createServerFn({ method: "POST" })
 
     const { data: devices } = await supabase
       .from("gps_devices")
-      .select("id, traccar_device_id, vehicle_id, status, last_seen_at")
+      .select("id, device_serial, traccar_device_id, vehicle_id, status, last_seen_at")
       .eq("tenant_id", tenantId)
       .is("archived_at", null)
       .not("traccar_device_id", "is", null);
@@ -97,6 +107,8 @@ export const syncTraccarPositions = createServerFn({ method: "POST" })
     let updated = 0;
     let inserted = 0;
     let skipped = 0;
+    const autoStarted: string[] = [];
+    const autoEnded: string[] = [];
     for (const p of positions) {
       const dev = matchPositionDevice(index, remoteDevices, p.deviceId);
       if (!dev) {
@@ -127,34 +139,155 @@ export const syncTraccarPositions = createServerFn({ method: "POST" })
       updated++;
 
       if (dev.vehicle_id) {
-        const { data: trip } = await supabase
-          .from("trips")
-          .select("id")
-          .eq("vehicle_id", dev.vehicle_id)
-          .in("status", ["planned", "in_progress", "started"])
-          .order("created_at", { ascending: false })
-          .limit(1)
-          .maybeSingle();
-
-        if (trip) {
+        const vehicleId: string = dev.vehicle_id;
+        const serial = (dev as { device_serial?: string }).device_serial ?? dev.traccar_device_id ?? "";
+        const findTrip = async () => {
+          const { data } = await supabase
+            .from("trips")
+            .select("id, trip_number, status, notes, start_date")
+            .eq("tenant_id", tenantId)
+            .eq("vehicle_id", vehicleId)
+            .in("status", ["planned", "in_progress", "started"])
+            .is("archived_at", null)
+            .order("created_at", { ascending: false })
+            .limit(1)
+            .maybeSingle();
+          return data;
+        };
+        let trip = await findTrip();
+        const insertPoint = async (tripId: string, pt: GpsPoint) => {
           const { data: existing } = await supabase
             .from("trip_locations")
             .select("id")
-            .eq("trip_id", trip.id)
-            .eq("recorded_at", p.fixTime)
+            .eq("trip_id", tripId)
+            .eq("recorded_at", pt.fixTime)
             .maybeSingle();
-          if (!existing) {
-            const { error } = await supabase.from("trip_locations").insert({
-              trip_id: trip.id,
-              tenant_id: tenantId,
-              latitude: p.latitude,
-              longitude: p.longitude,
-              speed_kmh: speedKmh,
-              recorded_at: p.fixTime,
-            });
-            if (!error) inserted++;
+          if (existing) return;
+          const { error } = await supabase.from("trip_locations").insert({
+            trip_id: tripId,
+            tenant_id: tenantId,
+            latitude: pt.latitude,
+            longitude: pt.longitude,
+            speed_kmh: pt.speedKmh ?? null,
+            recorded_at: pt.fixTime,
+          });
+          if (!error) inserted++;
+        };
+        const current: GpsPoint = {
+          latitude: p.latitude,
+          longitude: p.longitude,
+          fixTime: p.fixTime,
+          speedKmh,
+        };
+
+        // Automatic trip: history points from Traccar itself prove sustained
+        // movement or a long stop. Fetched only when it can change state:
+        // moving with no open trip, or an open automatic trip to close.
+        const openAuto = !!trip && trip.status !== "planned" && isAutoTripNotes(trip.notes);
+        if (
+          autoTrip &&
+          ((!trip || trip.status === "planned") && speedKmh >= 3 || (openAuto && speedKmh < 5))
+        ) {
+          let history: GpsPoint[] = [];
+          try {
+            const to = new Date(Date.now() + 60_000);
+            const from = new Date(Date.now() - 25 * 60_000);
+            const rows = await traccarGet<TraccarPosition[]>(
+              baseUrl,
+              `/api/positions?deviceId=${p.deviceId}&from=${encodeURIComponent(from.toISOString())}&to=${encodeURIComponent(to.toISOString())}`,
+              headers,
+            );
+            history = rows.map((r) => ({
+              latitude: r.latitude,
+              longitude: r.longitude,
+              fixTime: r.fixTime,
+              speedKmh: Math.round(r.speed * 1.852 * 10) / 10,
+            }));
+          } catch {
+            history = [];
+          }
+          if (history.length && !history.some((h) => h.fixTime === current.fixTime)) {
+            history.push(current);
+          }
+
+          if (openAuto && trip) {
+            const stop = detectLongStop(history, 10);
+            if (stop.stopped && stop.stoppedSince) {
+              const { data: locs } = await supabase
+                .from("trip_locations")
+                .select("latitude, longitude, recorded_at, speed_kmh")
+                .eq("trip_id", trip.id)
+                .order("recorded_at", { ascending: true })
+                .limit(2000);
+              const route: GpsPoint[] = (locs ?? []).map((l) => ({
+                latitude: Number(l.latitude),
+                longitude: Number(l.longitude),
+                fixTime: l.recorded_at,
+                speedKmh: l.speed_kmh == null ? null : Number(l.speed_kmh),
+              }));
+              const { error } = await supabase
+                .from("trips")
+                .update({
+                  status: "completed",
+                  end_date: stop.stoppedSince,
+                  distance_km: routeDistanceKm(route),
+                  destination: `GPS ${p.latitude.toFixed(5)}, ${p.longitude.toFixed(5)}`,
+                })
+                .eq("id", trip.id)
+                .eq("status", trip.status);
+              if (!error) {
+                autoEnded.push(trip.trip_number);
+                trip = null;
+              }
+            }
+          } else if (history.length >= 3) {
+            const movement = detectMovement(history);
+            if (movement.moving) {
+              const first = movement.points[0];
+              if (trip && trip.status === "planned") {
+                // Open the planned trip instead of creating a duplicate.
+                const { error } = await supabase
+                  .from("trips")
+                  .update({ status: "in_progress", start_date: trip.start_date ?? first.fixTime })
+                  .eq("id", trip.id)
+                  .eq("status", "planned");
+                if (!error) {
+                  autoStarted.push(trip.trip_number);
+                  for (const pt of movement.points) await insertPoint(trip.id, pt);
+                }
+              } else if (!trip) {
+                // Re-check right before inserting so two syncs never
+                // create two automatic trips for one vehicle.
+                trip = await findTrip();
+                if (!trip) {
+                  const { data: created, error } = await supabase
+                    .from("trips")
+                    .insert({
+                      tenant_id: tenantId,
+                      trip_number: "",
+                      vehicle_id: vehicleId,
+                      status: "in_progress",
+                      start_date: first.fixTime,
+                      origin: `GPS ${first.latitude.toFixed(5)}, ${first.longitude.toFixed(5)}`,
+                      distance_km: Math.round((movement.distanceM / 1000) * 100) / 100,
+                      revenue: 0,
+                      cost: 0,
+                      notes: `${AUTO_TRIP_MARKER}${dev.id} رحلة تلقائية بدأت عند حركة المركبة — جهاز ${serial}. تُنهى تلقائيًا بعد توقف 10 دقائق.`,
+                    })
+                    .select("id, trip_number, status, notes, start_date")
+                    .single();
+                  if (!error && created) {
+                    trip = created;
+                    autoStarted.push(created.trip_number);
+                    for (const pt of movement.points) await insertPoint(created.id, pt);
+                  }
+                }
+              }
+            }
           }
         }
+
+        if (trip) await insertPoint(trip.id, current);
       }
     }
 
@@ -191,11 +324,16 @@ export const syncTraccarPositions = createServerFn({ method: "POST" })
       noPositionIds,
       serverHost,
     });
+    const autoParts: string[] = [];
+    for (const n of autoStarted) autoParts.push(`بدأت رحلة تلقائية ${n} عند حركة المركبة`);
+    for (const n of autoEnded) autoParts.push(`انتهت الرحلة التلقائية ${n} بعد توقف طويل`);
     return {
       updated, inserted, skipped, total: positions.length,
       remoteCount: remoteDevices.length,
       missingLocalIds, noPositionIds, serverHost,
-      code: diagnosis.code, message: diagnosis.message,
+      autoTrip, autoStarted, autoEnded,
+      code: diagnosis.code,
+      message: autoParts.length ? `${diagnosis.message} • ${autoParts.join(" • ")}` : diagnosis.message,
     };
   });
 
