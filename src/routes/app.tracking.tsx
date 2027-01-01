@@ -20,6 +20,7 @@ import { toast } from "sonner";
 import { useServerFn } from "@tanstack/react-start";
 import { syncTraccarPositions } from "@/lib/traccar.functions";
 import { GPS_FRESH_MS, GPS_AUTO_SYNC_MS, secondsUntilNextSync, fixAgeLabel } from "@/lib/traccar-match";
+import { autoTripEnabled, setAutoTripEnabled, isAutoTripNotes } from "@/lib/auto-trip";
 
 export const Route = createFileRoute("/app/tracking")({
   component: TrackingPage,
@@ -32,6 +33,7 @@ type Trip = {
   origin: string | null;
   destination: string | null;
   vehicle_id: string | null;
+  notes: string | null;
 };
 
 type Device = {
@@ -67,6 +69,15 @@ function TrackingPage() {
   const [nowTick, setNowTick] = useState(() => Date.now());
   const syncingRef = useRef(false);
   const [addOpen, setAddOpen] = useState(false);
+  const [autoTrip, setAutoTrip] = useState(true);
+  useEffect(() => { setAutoTrip(autoTripEnabled()); }, []);
+  const toggleAutoTrip = (on: boolean) => {
+    setAutoTrip(on);
+    setAutoTripEnabled(on);
+    toast.success(on
+      ? "الأتمتة مفعّلة: بمجرد حركة المركبة تبدأ رحلة تلقائية، وتُنهى بعد توقف 10 دقائق"
+      : "أُوقفت أتمتة الرحلات — المزامنة التلقائية للموقع تبقى عاملة");
+  };
   const syncFn = useServerFn(syncTraccarPositions);
   const selectedRef = useRef<Trip | null>(null);
   selectedRef.current = selected;
@@ -87,7 +98,7 @@ function TrackingPage() {
       const [t, d, v, c] = await Promise.all([
         supabase
           .from("trips")
-          .select("id,trip_number,status,origin,destination,vehicle_id")
+          .select("id,trip_number,status,origin,destination,vehicle_id,notes")
           .in("status", ["planned", "in_progress", "started"])
           .order("created_at", { ascending: false }),
         supabase
@@ -132,8 +143,10 @@ function TrackingPage() {
       syncingRef.current = true;
       setSyncing(true);
       try {
-        const r = await syncFn();
+        const r = await syncFn({ data: { autoTrip: autoTripEnabled() } });
         setDiag({ code: r.code, message: r.message });
+        if (r.autoStarted?.length) toast.success(`بدأت رحلة تلقائية ${r.autoStarted.join("، ")} عند حركة المركبة`);
+        if (r.autoEnded?.length) toast.success(`انتهت الرحلة التلقائية ${r.autoEnded.join("، ")} بعد توقف طويل`);
         if (!silent) {
           if (r.updated > 0) toast.success(r.message);
           else toast.warning(r.message);
@@ -301,12 +314,40 @@ function TrackingPage() {
           </div>
         )}
         {linked && (
-          <p className="mt-3 rounded-xl border border-border bg-secondary/40 p-3 text-sm text-muted-foreground">
-            سرعة ظهور الموقع تعتمد أيضًا على فترة إرسال الهاتف: في Traccar Client افتح
-            «Modifier les paramètres» واجعل فترة الإرسال (Interval) ‏5 أو 10 ثوانٍ، والمسافة
-            (Distance) صفرًا أو صغيرة، حتى يرسل الهاتف موقعه بسرعة أثناء التحرك. الفترة القصيرة
-            تستهلك بطارية أكثر، فارجعها إلى 30 ثانية بعد الفحص إن أردت.
-          </p>
+          <div className="mt-3 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-secondary/40 p-3">
+              <div className="text-sm">
+                <div className="font-bold">بدء الرحلة تلقائيًا عند الحركة</div>
+                <div className="text-muted-foreground">
+                  المزامنة تلقائية كل 5 ثوانٍ أثناء فتح هذه الصفحة، دون مشاركة موقع يدوية في كل
+                  حركة. بمجرد حركة المركبة حركة حقيقية متتابعة تُفتح رحلة تلقائية مرتبطة بها
+                  وبالجهاز، وتُنهى بعد توقف 10 دقائق. نقطة واحدة أو قفزة GPS لا تبدأ رحلة.
+                </div>
+              </div>
+              <label className="flex items-center gap-2 text-sm font-semibold">
+                <input
+                  type="checkbox"
+                  checked={autoTrip}
+                  onChange={(e) => toggleAutoTrip(e.target.checked)}
+                  className="h-5 w-5 accent-emerald-600"
+                />
+                {autoTrip ? "مفعّلة" : "موقوفة"}
+              </label>
+            </div>
+            <details className="rounded-xl border border-border bg-secondary/40 p-3 text-sm">
+              <summary className="cursor-pointer font-bold">
+                ضبط جهاز الهاتف (Traccar Client) خطوة خطوة — مرة واحدة فقط
+              </summary>
+              <ol className="mt-2 list-decimal space-y-1 ps-5 text-muted-foreground">
+                <li>في إعدادات الهاتف ← التطبيقات ← Traccar Client ← الأذونات ← الموقع: اختر «السماح دائمًا».</li>
+                <li>في Traccar Client افتح «Modifier les paramètres»: فترة الإرسال Interval ‏5 أو 10 ثوانٍ، والمسافة Distance صفرًا أو صغيرة.</li>
+                <li>في إعدادات الهاتف ← التطبيقات ← Traccar Client ← البطارية: اختر «غير مقيد» حتى لا يوقف الهاتف الإرسال في الخلفية، واشحن الهاتف فالفترة القصيرة تستهلك بطارية أكثر.</li>
+                <li>فعّل زر التتبع المستمر (Suivi continu) في Traccar Client واتركه مفعّلًا.</li>
+                <li>بعد ذلك لا حاجة للضغط على «Envoyer la position» في كل حركة: الهاتف يرسل وحده، وهذه الصفحة تزامن وحدها، وبمجرد الحركة تبدأ الرحلة.</li>
+                <li>للفحص: افتح هذه الصفحة وتحرك بالهاتف الثاني أكثر من 50 مترًا دون ضغط أي زر، فيجب أن تظهر رحلة تلقائية جديدة.</li>
+              </ol>
+            </details>
+          </div>
         )}
         {devices.length > 0 && deviceMarkers.length === 0 && (
           <ol className="mt-3 list-decimal space-y-1 ps-5 text-sm text-muted-foreground">
@@ -391,7 +432,7 @@ function TrackingPage() {
                           {d.last_seen_at
                             ? `آخر موقع: ${fixAgeLabel(d.last_seen_at, nowTick)} (${new Date(d.last_seen_at).toLocaleTimeString("ar")})`
                             : "زامِن بعد الربط ليظهر الموقع"}
-                          {trip ? ` • رحلة ${trip.trip_number}` : " • بلا رحلة نشطة"}
+                          {trip ? ` • رحلة ${trip.trip_number}${isAutoTripNotes(trip.notes) ? " (تلقائية)" : ""}` : " • بلا رحلة نشطة"}
                         </div>
                         <span
                           role="button"
@@ -416,8 +457,7 @@ function TrackingPage() {
               </div>
               {trips.length === 0 ? (
                 <div className="rounded-xl border border-dashed border-border bg-card p-4 text-sm text-muted-foreground">
-                  لا رحلات نشطة الآن — آخر مواقع المركبات ظاهرة أعلاه وعلى الخريطة، وابدأ رحلة من
-                  صفحة الرحلات لتتبع مسارها.
+                  لا رحلات نشطة الآن — آخر مواقع المركبات ظاهرة أعلاه وعلى الخريطة. بمجرد حركة مركبة مربوطة بجهاز GPS ستبدأ رحلتها تلقائيًا إن كانت الأتمتة مفعّلة، أو ابدأ رحلة من صفحة الرحلات.
                 </div>
               ) : (
                 <div className="space-y-2">

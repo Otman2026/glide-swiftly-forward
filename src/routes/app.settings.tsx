@@ -12,6 +12,8 @@ import { supabase } from "@/integrations/supabase/client";
 import { resolveAssetUrl } from "@/lib/company";
 import { BiometricSettingsCard } from "@/components/biometric-lock";
 import { APP_SHARE_URL, appShareText, normalizeWhatsAppNumber, whatsAppChatLink, whatsAppShareLink } from "@/lib/whatsapp";
+import { autoTripEnabled, setAutoTripEnabled } from "@/lib/auto-trip";
+import { Link } from "@tanstack/react-router";
 
 export const Route = createFileRoute("/app/settings")({
   component: SettingsPage,
@@ -48,6 +50,8 @@ function SettingsPage() {
   const [logoPreview, setLogoPreview] = useState<string | null>(null);
   const [stampPreview, setStampPreview] = useState<string | null>(null);
   const [pwd, setPwd] = useState({ current: "", new: "", confirm: "" });
+  const [autoTrip, setAutoTrip] = useState(true);
+  useEffect(() => { setAutoTrip(autoTripEnabled()); }, []);
   const logoRef = useRef<HTMLInputElement>(null);
   const stampRef = useRef<HTMLInputElement>(null);
 
@@ -235,6 +239,7 @@ function SettingsPage() {
           <TabsTrigger value="branding">الشعار والختم</TabsTrigger>
           <TabsTrigger value="invoicing">الفواتير والضريبة</TabsTrigger>
           <TabsTrigger value="account">الحساب الشخصي</TabsTrigger>
+          <TabsTrigger value="gps">GPS والرحلات التلقائية</TabsTrigger>
         </TabsList>
 
         {/* Company */}
@@ -418,6 +423,44 @@ function SettingsPage() {
               </Button>
             </div>
             <p className="mt-3 text-[11px] text-muted-foreground">لا إرسال تلقائي: واتساب يفتح برسالة جاهزة وأنت تختار المستلم وتؤكد الإرسال بنفسك.</p>
+          </div>
+        </TabsContent>
+
+        {/* GPS automatic trips */}
+        <TabsContent value="gps" className="mt-4">
+          <div className="rounded-2xl border border-border bg-card p-6">
+            <h3 className="font-bold">المزامنة التلقائية وبدء الرحلة عند الحركة</h3>
+            <p className="mt-1 text-sm text-muted-foreground">
+              أثناء فتح صفحة التتبع الحي تزامن المواقع وحدها كل 5 ثوانٍ دون مشاركة موقع يدوية
+              في كل حركة. وبمجرد حركة مركبة مربوطة بجهاز GPS حركة حقيقية متتابعة تبدأ رحلتها
+              تلقائيًا، وتُنهى بعد توقف 10 دقائق. نقطة واحدة أو قفزة GPS لا تبدأ رحلة،
+              ولا تتكرر الرحلة التلقائية للمركبة نفسها.
+            </p>
+            <label className="mt-4 flex items-center gap-2 text-sm font-semibold">
+              <input
+                type="checkbox"
+                checked={autoTrip}
+                onChange={(e) => {
+                  setAutoTrip(e.target.checked);
+                  setAutoTripEnabled(e.target.checked);
+                  toast.success(e.target.checked
+                    ? "الأتمتة مفعّلة: بمجرد الحركة تبدأ الرحلة"
+                    : "أُوقفت أتمتة الرحلات — مزامنة الموقع التلقائية تبقى عاملة");
+                }}
+                className="h-5 w-5 accent-emerald-600"
+              />
+              بدء الرحلة تلقائيًا عند الحركة {autoTrip ? "(مفعّلة)" : "(موقوفة)"}
+            </label>
+            <ol className="mt-4 list-decimal space-y-1 ps-5 text-sm text-muted-foreground">
+              <li>ضبط جهاز الهاتف مرة واحدة: الموقع «السماح دائمًا» لتطبيق Traccar Client.</li>
+              <li>في Traccar Client ← «Modifier les paramètres»: Interval ‏5 أو 10 ثوانٍ، وDistance صفرًا أو صغيرة.</li>
+              <li>بطارية Traccar Client «غير مقيد» حتى لا يوقف الهاتف الإرسال في الخلفية.</li>
+              <li>فعّل التتبع المستمر (Suivi continu) واتركه مفعّلًا، فلا حاجة للضغط على «Envoyer la position» كل مرة.</li>
+            </ol>
+            <div className="mt-4 flex flex-wrap gap-2 text-sm font-semibold">
+              <Link to="/app/tracking" className="rounded-lg border border-accent bg-accent/10 px-3 py-2 text-accent">فتح التتبع الحي</Link>
+              <Link to="/app/gps" className="rounded-lg border border-border px-3 py-2">أجهزة GPS وإعدادات الربط</Link>
+            </div>
           </div>
         </TabsContent>
       </Tabs>

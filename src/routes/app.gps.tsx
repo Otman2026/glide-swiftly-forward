@@ -8,6 +8,7 @@ import { Radio, Plus, Loader2, X, Trash2, Pencil, CheckCircle2, XCircle, Setting
 import { toast } from "sonner";
 import { useServerFn } from "@tanstack/react-start";
 import { syncTraccarPositions, testTraccarConnection } from "@/lib/traccar.functions";
+import { autoTripEnabled } from "@/lib/auto-trip";
 import { normalizeTraccarBaseUrl } from "@/lib/traccar-match";
 
 export const Route = createFileRoute("/app/gps")({
@@ -91,7 +92,7 @@ function GpsPage() {
   const runSync = async () => {
     setSyncing(true);
     try {
-      const r = await syncFn();
+      const r = await syncFn({ data: { autoTrip: autoTripEnabled() } });
       toast.success(`تمت المزامنة: ${r.updated} جهاز محدّث، ${r.inserted} نقطة مسار جديدة${r.skipped ? `، ${r.skipped} بلا تغيير` : ""}`);
       load();
     } catch (e: any) {
