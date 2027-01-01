@@ -647,7 +647,7 @@ function RequestsTab({ requests, plans, onReload }: { requests: BillingRequest[]
   }
   return (
     <>
-      <PageHeader title="طلبات الفوترة" subtitle="ترقيات وطلبات تغيير الاشتراك" />
+      <PageHeader title="طلبات الفوترة" subtitle="طلبات رمز التفعيل من واجهة الدخول وترقيات وتغيير الاشتراك — معلومات التواصل في عمود التفاصيل" />
       <div className="rounded-2xl border border-border bg-card overflow-x-auto">
         <table className="w-full text-sm">
           <thead className="bg-secondary/50 text-xs uppercase text-muted-foreground">
@@ -657,12 +657,13 @@ function RequestsTab({ requests, plans, onReload }: { requests: BillingRequest[]
               <th className="p-4 text-right">إلى</th>
               <th className="p-4 text-right">الدورة</th>
               <th className="p-4 text-right">الحالة</th>
+              <th className="p-4 text-right">تفاصيل الطلب والتواصل</th>
               <th className="p-4 text-right">إجراء</th>
             </tr>
           </thead>
           <tbody>
             {requests.length === 0 ? (
-              <tr><td colSpan={6} className="p-8 text-center text-muted-foreground">لا توجد طلبات</td></tr>
+              <tr><td colSpan={7} className="p-8 text-center text-muted-foreground">لا توجد طلبات</td></tr>
             ) : requests.map((r) => (
               <tr key={r.id} className="border-t border-border">
                 <td className="p-4 font-semibold">{r.tenants?.name ?? "—"}</td>
@@ -670,6 +671,7 @@ function RequestsTab({ requests, plans, onReload }: { requests: BillingRequest[]
                 <td className="p-4 uppercase text-primary font-semibold">{r.requested_plan}</td>
                 <td className="p-4">{r.billing_cycle === "yearly" ? "سنوي" : "شهري"}</td>
                 <td className="p-4"><span className={`rounded-md px-2 py-1 text-xs font-semibold ${r.status === "pending" ? "bg-accent/10 text-accent" : r.status === "approved" ? "bg-success/10 text-success" : "bg-secondary text-muted-foreground"}`}>{r.status}</span></td>
+                <td className="p-4 whitespace-pre-line text-xs text-muted-foreground">{r.notes ?? "—"}</td>
                 <td className="p-4">
                   {r.status === "pending" && (
                     <div className="flex gap-1">

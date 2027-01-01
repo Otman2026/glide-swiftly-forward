@@ -48,6 +48,35 @@ export function matchPositionDevice(
 /** A fix counts as live for 15 minutes; older fixes mark the device inactive. */
 export const GPS_FRESH_MS = 15 * 60 * 1000;
 
+/**
+ * While the live-tracking page is open and visible, pull Traccar this often.
+ * Five seconds feels live without flooding the server: one request pair per
+ * interval, never overlapping, and paused while the page is hidden.
+ */
+export const GPS_AUTO_SYNC_MS = 5000;
+
+/** Seconds until the next automatic sync, for the on-screen countdown. */
+export function secondsUntilNextSync(lastSyncAt: number | null, now: number): number {
+  if (!lastSyncAt) return 0;
+  const elapsed = now - lastSyncAt;
+  if (elapsed >= GPS_AUTO_SYNC_MS) return 0;
+  return Math.ceil((GPS_AUTO_SYNC_MS - elapsed) / 1000);
+}
+
+/** Arabic age label for a fix time, e.g. "منذ 12 ثانية". */
+export function fixAgeLabel(fixTime: string | null, now: number): string {
+  if (!fixTime) return "لا موقع بعد";
+  const ageMs = now - new Date(fixTime).getTime();
+  if (!Number.isFinite(ageMs) || ageMs < 0) return "الآن";
+  const sec = Math.floor(ageMs / 1000);
+  if (sec < 5) return "الآن";
+  if (sec < 60) return `منذ ${sec} ثانية`;
+  const min = Math.floor(sec / 60);
+  if (min < 60) return `منذ ${min} دقيقة`;
+  const hr = Math.floor(min / 60);
+  return `منذ ${hr} ساعة`;
+}
+
 export function statusForFix(fixTime: string, currentStatus: string, now = Date.now()): string {
   if (currentStatus === "maintenance") return "maintenance";
   const age = now - new Date(fixTime).getTime();

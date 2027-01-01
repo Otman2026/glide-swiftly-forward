@@ -19,7 +19,7 @@ import {
 import { toast } from "sonner";
 import { useServerFn } from "@tanstack/react-start";
 import { syncTraccarPositions } from "@/lib/traccar.functions";
-import { GPS_FRESH_MS } from "@/lib/traccar-match";
+import { GPS_FRESH_MS, GPS_AUTO_SYNC_MS, secondsUntilNextSync, fixAgeLabel } from "@/lib/traccar-match";
 
 export const Route = createFileRoute("/app/tracking")({
   component: TrackingPage,
@@ -63,6 +63,9 @@ function TrackingPage() {
   const [syncing, setSyncing] = useState(false);
   const [diag, setDiag] = useState<{ code: string; message: string } | null>(null);
   const [phoneTesting, setPhoneTesting] = useState<string | null>(null);
+  const [lastSyncAt, setLastSyncAt] = useState<number | null>(null);
+  const [nowTick, setNowTick] = useState(() => Date.now());
+  const syncingRef = useRef(false);
   const [addOpen, setAddOpen] = useState(false);
   const syncFn = useServerFn(syncTraccarPositions);
   const selectedRef = useRef<Trip | null>(null);
@@ -109,31 +112,68 @@ function TrackingPage() {
 
   useEffect(() => {
     loadAll();
-    const t = setInterval(() => loadAll(true), 10000);
-    return () => clearInterval(t);
   }, [loadAll]);
+
+  // One-second tick drives the countdown and the "seconds ago" labels.
+  useEffect(() => {
+    const t = setInterval(() => setNowTick(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, []);
 
   useEffect(() => {
     if (selected) loadLocations(selected.id);
     else setLocations([]);
   }, [selected, loadLocations]);
 
-  const runSync = async () => {
-    setSyncing(true);
-    try {
-      const r = await syncFn();
-      setDiag({ code: r.code, message: r.message });
-      if (r.updated > 0) toast.success(r.message);
-      else toast.warning(r.message);
-      await loadAll(true);
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : "فشل الاتصال بـ Traccar";
-      setDiag({ code: msg.split(":")[0], message: msg });
-      toast.error(msg);
-    } finally {
-      setSyncing(false);
-    }
-  };
+  const runSync = useCallback(
+    async (silent = false) => {
+      // Never overlap: a slow server must not stack requests.
+      if (syncingRef.current) return;
+      syncingRef.current = true;
+      setSyncing(true);
+      try {
+        const r = await syncFn();
+        setDiag({ code: r.code, message: r.message });
+        if (!silent) {
+          if (r.updated > 0) toast.success(r.message);
+          else toast.warning(r.message);
+        }
+        setLastSyncAt(Date.now());
+        await loadAll(true);
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : "فشل الاتصال بـ Traccar";
+        setDiag({ code: msg.split(":")[0], message: msg });
+        if (!silent) toast.error(msg);
+        setLastSyncAt(Date.now());
+      } finally {
+        syncingRef.current = false;
+        setSyncing(false);
+      }
+    },
+    [syncFn, loadAll],
+  );
+
+  const linkedNow = !!cfg?.enabled;
+  // Automatic fast sync while this page is open and visible: pull Traccar
+  // every GPS_AUTO_SYNC_MS instead of waiting for a manual press. Paused
+  // when the tab/app is hidden, and fired immediately on return.
+  useEffect(() => {
+    if (!linkedNow) return;
+    runSync(true);
+    const t = setInterval(() => {
+      if (!document.hidden) runSync(true);
+    }, GPS_AUTO_SYNC_MS);
+    const onVisible = () => {
+      if (!document.hidden) runSync(true);
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("focus", onVisible);
+    return () => {
+      clearInterval(t);
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("focus", onVisible);
+    };
+  }, [linkedNow, runSync]);
 
   // Working check with no external account: this phone's own GPS writes
   // the device last position, proving map + display end to end.
@@ -185,7 +225,7 @@ function TrackingPage() {
         action={
           <div className="flex items-center gap-2">
             <button
-              onClick={runSync}
+              onClick={() => runSync(false)}
               disabled={syncing}
               className="inline-flex h-10 items-center gap-2 rounded-lg border border-border bg-card px-3 text-sm font-semibold hover:bg-secondary disabled:opacity-60"
             >
@@ -224,10 +264,15 @@ function TrackingPage() {
             )}
           </div>
           <div className="text-xs text-muted-foreground">
-            {cfg?.last_sync_at
-              ? `آخر مزامنة: ${new Date(cfg.last_sync_at).toLocaleString("ar")}`
-              : "لم تتم أي مزامنة بعد"}
+            {syncing
+              ? "جارٍ تحديث الموقع الآن…"
+              : lastSyncAt
+                ? `آخر تحديث: ${new Date(lastSyncAt).toLocaleTimeString("ar")} • التحديث التالي بعد ${secondsUntilNextSync(lastSyncAt, nowTick)} ثانية`
+                : cfg?.last_sync_at
+                  ? `آخر مزامنة: ${new Date(cfg.last_sync_at).toLocaleString("ar")}`
+                  : "لم تتم أي مزامنة بعد"}
             {` • ${devices.filter(isLive).length} جهاز حي من ${devices.length}`}
+            {linked && " • تحديث تلقائي كل 5 ثوانٍ أثناء فتح هذه الصفحة"}
           </div>
         </div>
         {!linked && (
@@ -254,6 +299,14 @@ function TrackingPage() {
             <span className="font-mono text-xs font-bold" dir="ltr">{diag.code}</span>
             <p className="mt-1">{diag.message}</p>
           </div>
+        )}
+        {linked && (
+          <p className="mt-3 rounded-xl border border-border bg-secondary/40 p-3 text-sm text-muted-foreground">
+            سرعة ظهور الموقع تعتمد أيضًا على فترة إرسال الهاتف: في Traccar Client افتح
+            «Modifier les paramètres» واجعل فترة الإرسال (Interval) ‏5 أو 10 ثوانٍ، والمسافة
+            (Distance) صفرًا أو صغيرة، حتى يرسل الهاتف موقعه بسرعة أثناء التحرك. الفترة القصيرة
+            تستهلك بطارية أكثر، فارجعها إلى 30 ثانية بعد الفحص إن أردت.
+          </p>
         )}
         {devices.length > 0 && deviceMarkers.length === 0 && (
           <ol className="mt-3 list-decimal space-y-1 ps-5 text-sm text-muted-foreground">
@@ -336,7 +389,7 @@ function TrackingPage() {
                         </div>
                         <div className="mt-1 text-xs text-muted-foreground">
                           {d.last_seen_at
-                            ? `آخر موقع: ${new Date(d.last_seen_at).toLocaleString("ar")}`
+                            ? `آخر موقع: ${fixAgeLabel(d.last_seen_at, nowTick)} (${new Date(d.last_seen_at).toLocaleTimeString("ar")})`
                             : "زامِن بعد الربط ليظهر الموقع"}
                           {trip ? ` • رحلة ${trip.trip_number}` : " • بلا رحلة نشطة"}
                         </div>

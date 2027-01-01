@@ -4,6 +4,7 @@ import { Truck, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { activateLicense } from "@/lib/license.functions";
+import { ActivationRequestCard } from "@/components/activation-request-card";
 
 export const Route = createFileRoute("/auth")({
   head: () => ({
@@ -26,6 +27,7 @@ function AuthPage() {
   const [companyName, setCompanyName] = useState("");
   const [activationCode, setActivationCode] = useState("");
   const [loading, setLoading] = useState(false);
+  const [justCreated, setJustCreated] = useState(false);
 
   async function routeByProfile() {
     const { data: { user } } = await supabase.auth.getUser();
@@ -114,6 +116,9 @@ function AuthPage() {
         }
         setMode("signin");
         setIdentifier(uname);
+        // Right after account creation, open the activation-code request
+        // card below so the user can message the system owner at once.
+        if (!code) setJustCreated(true);
       } else {
         const loginEmail = await resolveEmail(identifier);
         if (!loginEmail) {
@@ -281,6 +286,10 @@ function AuthPage() {
           </div>
         </div>
 
+        <ActivationRequestCard
+          defaultOpen={justCreated}
+          prefill={{ fullName, company: companyName }}
+        />
       </div>
     </div>
   );
