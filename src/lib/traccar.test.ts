@@ -87,3 +87,20 @@ describe("diagnoseSync", () => {
     expect(d.code).toBe("GPS-POS-01");
   });
 });
+
+import { GPS_AUTO_SYNC_MS, secondsUntilNextSync, fixAgeLabel } from "./traccar-match";
+describe("fast auto sync", () => {
+  test("auto sync every 5 seconds with countdown", () => {
+    expect(GPS_AUTO_SYNC_MS).toBe(5000);
+    expect(secondsUntilNextSync(null, 10000)).toBe(0);
+    expect(secondsUntilNextSync(10000, 10000)).toBe(5);
+    expect(secondsUntilNextSync(10000, 13400)).toBe(2);
+    expect(secondsUntilNextSync(10000, 15000)).toBe(0);
+  });
+  test("fix age label in Arabic", () => {
+    const now = new Date("2027-01-01T12:00:30Z").getTime();
+    expect(fixAgeLabel("2027-01-01T12:00:28Z", now)).toBe("الآن");
+    expect(fixAgeLabel("2027-01-01T12:00:18Z", now)).toBe("منذ 12 ثانية");
+    expect(fixAgeLabel(null, now)).toBe("لا موقع بعد");
+  });
+});
