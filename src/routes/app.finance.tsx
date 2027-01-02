@@ -23,6 +23,7 @@ import {
 } from "@/components/ui/select";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
+import { fetchAllPages } from "@/lib/pagination";
 import { fetchOwnTenantId } from "@/lib/company";
 
 export const Route = createFileRoute("/app/finance")({
@@ -61,6 +62,7 @@ function FinancePage() {
   const [costCenters, setCostCenters] = useState<Array<{ id: string; name: string }>>([]);
   const [loading, setLoading] = useState(true);
   const [open, setOpen] = useState(false);
+  const [editId, setEditId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [form, setForm] = useState({
     expense_date: new Date().toISOString().slice(0, 10),
@@ -73,12 +75,12 @@ function FinancePage() {
   const load = async () => {
     setLoading(true);
     const [{ data: exp }, { data: orders }, { data: fuel }, { data: maint }, { data: invoices }, { data: incidents }, { data: centers }] = await Promise.all([
-      supabase.from("expenses").select("id,expense_date,category,description,amount,archived_at").is("archived_at", null).order("expense_date", { ascending: false }),
-      supabase.from("transport_orders").select("price,status,currency,archived_at"),
-      supabase.from("fuel_logs").select("cost"),
-      supabase.from("maintenance_records").select("cost,status,archived_at"),
-      supabase.from("invoices").select("total,paid_amount,status,archived_at"),
-      supabase.from("incidents").select("repair_cost"),
+      fetchAllPages((off, lim) => (supabase.from("expenses").select("id,expense_date,category,description,amount,archived_at,cost_center_id").is("archived_at", null).order("expense_date", { ascending: false }).range(off, off + lim - 1) as any)).then((data) => ({ data })),
+      fetchAllPages((off, lim) => (supabase.from("transport_orders").select("price,status,currency,archived_at").range(off, off + lim - 1) as any)).then((data) => ({ data })),
+      fetchAllPages((off, lim) => (supabase.from("fuel_logs").select("cost").range(off, off + lim - 1) as any)).then((data) => ({ data })),
+      fetchAllPages((off, lim) => (supabase.from("maintenance_records").select("cost,status,archived_at").range(off, off + lim - 1) as any)).then((data) => ({ data })),
+      fetchAllPages((off, lim) => (supabase.from("invoices").select("total,paid_amount,status,archived_at").range(off, off + lim - 1) as any)).then((data) => ({ data })),
+      fetchAllPages((off, lim) => (supabase.from("incidents").select("repair_cost").range(off, off + lim - 1) as any)).then((data) => ({ data })),
       supabase.from("cost_centers").select("id,name").order("name"),
     ]);
     setCollected(collectedCash(invoices as never));
@@ -87,7 +89,7 @@ function FinancePage() {
     const cost = operatingCost({ expenses: exp as never, fuel: fuel as never, maintenance: maint as never, incidents: incidents as never });
     setExtraCost(cost.fuel + cost.maintenance + cost.incidents);
     setCostBreakdown({ fuel: cost.fuel, maintenance: cost.maintenance, incidents: cost.incidents });
-    setExpenses(exp ?? []);
+    setExpenses((exp ?? []) as never);
     setCostCenters(centers ?? []);
     setRevenue(accrualRevenue(orders as never));
     setLoading(false);
@@ -100,17 +102,20 @@ function FinancePage() {
     setSaving(true);
     const profile = { tenant_id: await fetchOwnTenantId() };
     if (!profile?.tenant_id) { toast.error("لا توجد شركة"); setSaving(false); return; }
-    const { error } = await supabase.from("expenses").insert({
+    const payload = {
       tenant_id: profile.tenant_id,
       expense_date: form.expense_date,
       category: form.category,
       description: form.description || null,
       amount: Number(form.amount),
       cost_center_id: form.cost_center_id || null,
-    });
+    };
+    const { error } = editId
+      ? await supabase.from("expenses").update(payload).eq("id", editId)
+      : await supabase.from("expenses").insert(payload);
     setSaving(false);
     if (error) return toast.error(error.message);
-    toast.success("تمت الإضافة");
+    toast.success(editId ? "تم تحديث المصروف بفارقه" : "تمت الإضافة"); setEditId(null);
     setOpen(false);
     setForm({ expense_date: new Date().toISOString().slice(0, 10), category: "salary",
     cost_center_id: "", description: "", amount: "" });
@@ -138,12 +143,12 @@ function FinancePage() {
         title="الإيرادات والمصروفات"
         subtitle="الإيرادات من الطلبات المسلّمة، المصروفات حسب الفئة، والربحية"
         action={
-          <Dialog open={open} onOpenChange={setOpen}>
+          <Dialog open={open} onOpenChange={(o) => { setOpen(o); if (!o) setEditId(null); }}>
             <DialogTrigger asChild>
               <Button className="gap-2 bg-accent text-accent-foreground hover:bg-accent/90"><Plus className="h-4 w-4" /> مصروف جديد</Button>
             </DialogTrigger>
             <DialogContent dir="rtl">
-              <DialogHeader><DialogTitle>تسجيل مصروف</DialogTitle></DialogHeader>
+              <DialogHeader><DialogTitle>{editId ? "تعديل مصروف" : "تسجيل مصروف"}</DialogTitle></DialogHeader>
               <form onSubmit={onCreate} className="space-y-4">
                 <div className="grid grid-cols-2 gap-3">
                   <div><Label>التاريخ *</Label><Input type="date" required value={form.expense_date} onChange={(e) => setForm({ ...form, expense_date: e.target.value })} /></div>
@@ -277,6 +282,7 @@ function FinancePage() {
                   </div>
                   <div className="flex items-center gap-2">
                     <span className="font-bold text-destructive">-{Number(e.amount).toFixed(0)}</span>
+                    <Button variant="ghost" size="sm" onClick={() => { setEditId(e.id); setForm({ expense_date: e.expense_date, category: e.category, cost_center_id: (e as any).cost_center_id ?? "", description: e.description ?? "", amount: String(e.amount) }); setOpen(true); }}>تعديل</Button>
                     <Button variant="ghost" size="sm" onClick={() => onDelete(e.id)} className="text-destructive hover:bg-destructive/10 hover:text-destructive"><Trash2 className="h-4 w-4" /></Button>
                   </div>
                 </div>

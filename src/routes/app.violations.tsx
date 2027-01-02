@@ -160,7 +160,7 @@ function ViolationsPage() {
     <>
       <PageHeader
         title="المخالفات المرورية"
-        subtitle="تسجيل ومتابعة مخالفات السائقين والغرامات المرورية"
+        subtitle="تعريف معلن: الغرامات هنا تشغيلية خارج ربح اللوحة حتى لا تُعدّ مرتين؛ عند دفعها سجّلها مصروفًا في المالية مرة واحدة فقط"
         action={
           <div className="flex gap-2">
             <Button variant="outline" onClick={onExport} className="gap-2"><Download className="h-4 w-4" /> تصدير</Button>

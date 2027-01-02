@@ -61,7 +61,7 @@ function AppGate() {
         const [{ data: sub }, { data: lic }] = await Promise.all([
           supabase
             .from("subscriptions")
-            .select("plan,status,ends_at")
+            .select("plan,status,ends_at,created_at")
             .eq("tenant_id", tenantId)
             .order("ends_at", { ascending: false })
             .limit(1)

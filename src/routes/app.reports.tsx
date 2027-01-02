@@ -9,6 +9,8 @@ import * as XLSX from "xlsx";
 import { printHTML, esc } from "@/lib/print";
 import { StatCard as SharedStatCard } from "@/components/stat-card";
 import { accrualRevenue, customerStatement, operatingCost } from "@/lib/accounting";
+import { receivablesAging, vatReport } from "@/lib/finance-reports";
+import { fetchAllPages } from "@/lib/pagination";
 
 export const Route = createFileRoute("/app/reports")({
   component: ReportsPage,
@@ -74,7 +76,7 @@ function ReportsPage() {
   const monthAgo = new Date(Date.now() - 30 * 864e5).toISOString().slice(0, 10);
   const [from, setFrom] = useState(monthAgo);
   const [to, setTo] = useState(today);
-  const [tab, setTab] = useState<"pnl" | "vehicle" | "customer" | "driver" | "statement">("pnl");
+  const [tab, setTab] = useState<"pnl" | "vehicle" | "customer" | "driver" | "statement" | "aging" | "vat">("pnl");
   const [invoices, setInvoices] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
   const [data, setData] = useState<{
@@ -94,16 +96,16 @@ function ReportsPage() {
     const fromIso = `${from}T00:00:00Z`;
     const toIso = `${to}T23:59:59Z`;
     const [orders, expenses, fuel, maintenance, incidents, vehicles, customers, drivers, trips, invs] = await Promise.all([
-      supabase.from("transport_orders").select("id,price,status,currency,customer_id,delivery_date,created_at,archived_at"),
-      supabase.from("expenses").select("amount,expense_date,category,archived_at").gte("expense_date", from).lte("expense_date", to),
-      supabase.from("fuel_logs").select("liters,cost,vehicle_id,fuel_date").gte("fuel_date", from).lte("fuel_date", to),
-      supabase.from("maintenance_records").select("cost,status,vehicle_id,completed_date,archived_at").gte("completed_date", from).lte("completed_date", to),
-      supabase.from("incidents").select("repair_cost,vehicle_id,driver_id,incident_date").gte("incident_date", from).lte("incident_date", to),
-      supabase.from("vehicles").select("id,plate_number,brand,model"),
-      supabase.from("customers").select("id,name"),
-      supabase.from("drivers").select("id,full_name"),
-      supabase.from("trips").select("id,vehicle_id,driver_id,distance_km,created_at").gte("created_at", fromIso).lte("created_at", toIso),
-      supabase.from("invoices").select("id,invoice_number,customer_id,issue_date,total,paid_amount,status,archived_at").gte("issue_date", from).lte("issue_date", to),
+      fetchAllPages((off, lim) => (supabase.from("transport_orders").select("id,price,status,currency,customer_id,delivery_date,created_at,archived_at").range(off, off + lim - 1) as any)).then((data) => ({ data })),
+      fetchAllPages((off, lim) => (supabase.from("expenses").select("amount,expense_date,category,archived_at").gte("expense_date", from).lte("expense_date", to).range(off, off + lim - 1) as any)).then((data) => ({ data })),
+      fetchAllPages((off, lim) => (supabase.from("fuel_logs").select("liters,cost,vehicle_id,fuel_date").gte("fuel_date", from).lte("fuel_date", to).range(off, off + lim - 1) as any)).then((data) => ({ data })),
+      fetchAllPages((off, lim) => (supabase.from("maintenance_records").select("cost,status,vehicle_id,completed_date,archived_at").gte("completed_date", from).lte("completed_date", to).range(off, off + lim - 1) as any)).then((data) => ({ data })),
+      fetchAllPages((off, lim) => (supabase.from("incidents").select("repair_cost,vehicle_id,driver_id,incident_date").gte("incident_date", from).lte("incident_date", to).range(off, off + lim - 1) as any)).then((data) => ({ data })),
+      fetchAllPages((off, lim) => (supabase.from("vehicles").select("id,plate_number,brand,model").range(off, off + lim - 1) as any)).then((data) => ({ data })),
+      fetchAllPages((off, lim) => (supabase.from("customers").select("id,name").range(off, off + lim - 1) as any)).then((data) => ({ data })),
+      fetchAllPages((off, lim) => (supabase.from("drivers").select("id,full_name").range(off, off + lim - 1) as any)).then((data) => ({ data })),
+      fetchAllPages((off, lim) => (supabase.from("trips").select("id,vehicle_id,driver_id,distance_km,created_at").gte("created_at", fromIso).lte("created_at", toIso).range(off, off + lim - 1) as any)).then((data) => ({ data })),
+      fetchAllPages((off, lim) => (supabase.from("invoices").select("id,invoice_number,customer_id,issue_date,due_date,total,paid_amount,tax_amount,status,archived_at").range(off, off + lim - 1) as any)).then((data) => ({ data })),
     ]);
     setInvoices(invs.data ?? []);
     setData({
@@ -215,7 +217,23 @@ function ReportsPage() {
       .sort((a, b) => Number(b["مستحق (MAD)"]) - Number(a["مستحق (MAD)"]));
   }, [data, invoices]);
 
-  const rows = tab === "vehicle" ? byVehicle : tab === "customer" ? byCustomer : tab === "driver" ? byDriver : tab === "statement" ? statement : [];
+  const aging = useMemo(() => receivablesAging(invoices as never, today), [invoices, today]);
+  const vat = useMemo(() => vatReport(invoices as never, (data?.expenses ?? []) as never, from, to), [invoices, data, from, to]);
+  const agingRows: Row[] = [
+    { "الشريحة": "حالية (غير مستحقة بعد)", "المبلغ (MAD)": aging.buckets.current.amount.toFixed(2), "عدد الفواتير": aging.buckets.current.count },
+    { "الشريحة": "متأخرة 1–30 يومًا", "المبلغ (MAD)": aging.buckets.days1To30.amount.toFixed(2), "عدد الفواتير": aging.buckets.days1To30.count },
+    { "الشريحة": "متأخرة 31–60 يومًا", "المبلغ (MAD)": aging.buckets.days31To60.amount.toFixed(2), "عدد الفواتير": aging.buckets.days31To60.count },
+    { "الشريحة": "متأخرة 61–90 يومًا", "المبلغ (MAD)": aging.buckets.days61To90.amount.toFixed(2), "عدد الفواتير": aging.buckets.days61To90.count },
+    { "الشريحة": "متأخرة أكثر من 90 يومًا", "المبلغ (MAD)": aging.buckets.days90Plus.amount.toFixed(2), "عدد الفواتير": aging.buckets.days90Plus.count },
+    { "الشريحة": "إجمالي المستحقات", "المبلغ (MAD)": aging.totalReceivables.toFixed(2), "عدد الفواتير": aging.openInvoiceCount },
+    { "الشريحة": "تسبيق عملاء (منفصل لا يُقاصّ)", "المبلغ (MAD)": aging.advance.toFixed(2), "عدد الفواتير": aging.advanceInvoiceCount },
+  ];
+  const vatRows: Row[] = [
+    { "البند": "TVA مستحقة من الفواتير الصادرة في الفترة", "المبلغ (MAD)": vat.due.toFixed(2) },
+    { "البند": vat.declaredMissing ? "TVA قابلة للخصم — غير معلنة: لا حقل ضريبة في المصاريف، فلا رقم مخترع" : "TVA قابلة للخصم من المصاريف الموثقة", "المبلغ (MAD)": vat.deductible === null ? "—" : vat.deductible.toFixed(2) },
+    { "البند": "الصافي المستحق", "المبلغ (MAD)": vat.net === null ? "—" : vat.net.toFixed(2) },
+  ];
+  const rows = tab === "aging" ? agingRows : tab === "vat" ? vatRows : tab === "vehicle" ? byVehicle : tab === "customer" ? byCustomer : tab === "driver" ? byDriver : tab === "statement" ? statement : [];
 
   return (
     <>
@@ -272,6 +290,8 @@ function ReportsPage() {
           { k: "customer", l: "حسب العميل" },
           { k: "driver", l: "حسب السائق" },
           { k: "statement", l: "كشف حساب العملاء" },
+          { k: "aging", l: "أعمار المستحقات" },
+          { k: "vat", l: "تقرير TVA" },
         ] as const).map((t) => (
           <button
             key={t.k}

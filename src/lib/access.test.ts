@@ -18,15 +18,26 @@ describe("subscription / activation gate", () => {
       }).allowed,
     ).toBe(true);
   });
-  test("active trial from signup allows use", () => {
+  test("grandfathered pre-v15 trial allows use until its end", () => {
     const d = evaluateAccess({
       isSystemOwner: false,
       tenantId: "t1",
-      subscription: { plan: "trial", status: "active", ends_at: future },
+      subscription: { plan: "trial", status: "active", ends_at: future, created_at: "2026-12-31T00:00:00Z" },
       license: null,
       now,
     });
     expect(d).toMatchObject({ allowed: true, reason: "trial_active" });
+  });
+  test("new trial from v15 never opens use without payment or code", () => {
+    const d = evaluateAccess({
+      isSystemOwner: false,
+      tenantId: "t1",
+      subscription: { plan: "trial", status: "active", ends_at: "2027-01-20T00:00:00Z", created_at: "2027-01-03T00:00:00Z" },
+      license: null,
+      now: new Date("2027-01-03T12:00:00Z"),
+    });
+    expect(d).toMatchObject({ allowed: false, reason: "trial_requires_activation" });
+    expect(d.message).toContain("رمز التفعيل");
   });
   test("expired trial without license blocks with Arabic message, data kept", () => {
     const d = evaluateAccess({
@@ -37,7 +48,7 @@ describe("subscription / activation gate", () => {
       now,
     });
     expect(d.allowed).toBe(false);
-    expect(d.reason).toBe("subscription_expired");
+    expect(d.reason).toBe("trial_requires_activation");
     expect(d.message).toContain("بياناتك محفوظة");
   });
   test("activated license allows use even without subscription", () => {

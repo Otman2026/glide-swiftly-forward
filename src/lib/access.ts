@@ -9,6 +9,7 @@ export type SubscriptionRow = {
   plan?: string | null;
   status?: string | null; // active | trial | expired | canceled | suspended
   ends_at?: string | null;
+  created_at?: string | null;
 } | null;
 
 export type LicenseRow = {
@@ -21,6 +22,7 @@ export type AccessReason =
   | "system_owner"
   | "subscription_active"
   | "trial_active"
+  | "trial_requires_activation"
   | "license_active"
   | "no_tenant"
   | "subscription_expired"
@@ -35,9 +37,19 @@ export type AccessDecision = {
 
 const ACTIVE_STATUSES = new Set(["active", "trial"]);
 
+/** v15 cutoff: trials created before this instant are grandfathered until
+ * their existing end date so no live account is locked suddenly. A trial
+ * created from v15 onward never opens the app by itself: use requires a
+ * paid/active subscription or an activated code, per the owner's rule. */
+export const TRIAL_GRANDFATHER_CUTOFF = "2027-01-02T12:34:26.000Z";
+
 export function subscriptionIsActive(sub: SubscriptionRow, now = new Date()): boolean {
   if (!sub || !ACTIVE_STATUSES.has(sub.status ?? "")) return false;
   if (sub.ends_at && new Date(sub.ends_at).getTime() <= now.getTime()) return false;
+  if (sub.plan === "trial") {
+    if (!sub.created_at) return false;
+    return new Date(sub.created_at).getTime() < new Date(TRIAL_GRANDFATHER_CUTOFF).getTime();
+  }
   return true;
 }
 
@@ -50,7 +62,7 @@ export function licenseIsActive(lic: LicenseRow, now = new Date()): boolean {
 /**
  * One gate for the whole app:
  * - the system owner is never locked out;
- * - an active subscription (including the 14-day trial created at signup)
+ * - an active paid subscription, a grandfathered pre-v15 trial, 
  *   or an activated, unrevoked, unexpired license allows use;
  * - otherwise use is blocked with an Arabic message and a subscription /
  *   activation path. Data is never deleted by this gate.
@@ -83,10 +95,13 @@ export function evaluateAccess(input: {
     return { allowed: true, reason: "license_active", message: "" };
   }
   const hadSubscription = !!input.subscription;
+  const isNewTrial = input.subscription?.plan === "trial";
   return {
     allowed: false,
-    reason: hadSubscription ? "subscription_expired" : "no_active_subscription",
-    message: hadSubscription
+    reason: isNewTrial ? "trial_requires_activation" : hadSubscription ? "subscription_expired" : "no_active_subscription",
+    message: isNewTrial
+      ? "لا توجد تجربة مجانية تفتح الاستعمال. اشترك من صفحة الاشتراكات والدفع أو أدخل رمز التفعيل الذي زوّدك به مالك النظام لاستعمال التطبيق. بياناتك محفوظة كاملة ولم تُحذف."
+      : hadSubscription
       ? "انتهى اشتراك شركتك أو توقّف، فلا يمكن استعمال التطبيق حتى التجديد. بياناتك محفوظة كاملة ولم تُحذف؛ جدّد الاشتراك أو فعّل رمز تفعيل لاستئناف العمل فورًا."
       : "لا يوجد اشتراك نشط لشركتك بعد. اشترك من صفحة الاشتراكات والدفع أو أدخل رمز التفعيل الذي زوّدك به مالك النظام. بياناتك محفوظة ولم تُحذف.",
   };
