@@ -122,24 +122,38 @@ function DashboardHome() {
           </div>
 
           <div className="mb-6 grid gap-4 lg:grid-cols-3">
-            <div className="rounded-2xl border border-border bg-card p-5 shadow-sm lg:col-span-2">
+            <div className="rounded-2xl border border-border bg-gradient-to-br from-card via-card to-secondary/60 p-5 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.55),inset_0_-2px_6px_0_rgba(15,23,42,0.06),0_2px_4px_rgba(15,23,42,0.08),0_16px_32px_-16px_rgba(15,23,42,0.4)] lg:col-span-2">
               <div className="mb-3 text-sm font-bold">تطور المداخيل والمصاريف — آخر 6 أشهر</div>
               <div className="h-64" dir="ltr">
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart data={stats.series}>
+                    <defs>
+                      <linearGradient id="barRevenue" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stopColor="#4ade80" />
+                        <stop offset="100%" stopColor="#15803d" />
+                      </linearGradient>
+                      <linearGradient id="barExpenses" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stopColor="#f87171" />
+                        <stop offset="100%" stopColor="#b91c1c" />
+                      </linearGradient>
+                      <linearGradient id="barProfit" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stopColor="#38bdf8" />
+                        <stop offset="100%" stopColor="#0369a1" />
+                      </linearGradient>
+                    </defs>
                     <CartesianGrid strokeDasharray="3 3" />
                     <XAxis dataKey="month" fontSize={11} />
                     <YAxis fontSize={11} />
                     <Tooltip formatter={(v: number) => `${fmt(v)} MAD`} />
                     <Legend />
-                    <Bar dataKey="revenue" name="المداخيل" fill="#22c55e" radius={[4, 4, 0, 0]} />
-                    <Bar dataKey="expenses" name="المصاريف" fill="#ef4444" radius={[4, 4, 0, 0]} />
-                    <Bar dataKey="profit" name="الربح" fill="#0ea5e9" radius={[4, 4, 0, 0]} />
+                    <Bar dataKey="revenue" name="المداخيل" fill="url(#barRevenue)" radius={[6, 6, 0, 0]} />
+                    <Bar dataKey="expenses" name="المصاريف" fill="url(#barExpenses)" radius={[6, 6, 0, 0]} />
+                    <Bar dataKey="profit" name="الربح" fill="url(#barProfit)" radius={[6, 6, 0, 0]} />
                   </BarChart>
                 </ResponsiveContainer>
               </div>
             </div>
-            <div className="rounded-2xl border border-border bg-card p-5 shadow-sm">
+            <div className="rounded-2xl border border-border bg-gradient-to-br from-card via-card to-secondary/60 p-5 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.55),inset_0_-2px_6px_0_rgba(15,23,42,0.06),0_2px_4px_rgba(15,23,42,0.08),0_16px_32px_-16px_rgba(15,23,42,0.4)]">
               <div className="mb-3 text-sm font-bold">توزيع المصاريف حسب النوع</div>
               {stats.categories.length === 0 ? (
                 <p className="py-10 text-center text-sm text-muted-foreground">لا مصاريف مسجلة بعد</p>
@@ -149,7 +163,7 @@ function DashboardHome() {
                     <PieChart>
                       <Pie
                         data={stats.categories.map(([k, v]) => ({ name: CAT_LABEL[k] ?? k, value: v }))}
-                        dataKey="value" nameKey="name" outerRadius={80} label
+                        dataKey="value" nameKey="name" innerRadius={42} outerRadius={80} paddingAngle={2} cornerRadius={6} stroke="rgba(255,255,255,0.85)" strokeWidth={2} label
                       >
                         {stats.categories.map((_, i) => (
                           <Cell key={i} fill={PIE_COLORS[i % PIE_COLORS.length]} />
@@ -172,7 +186,7 @@ function DashboardHome() {
             <StatCard label="المستودعات" value={stats.warehouses} icon={Warehouse} tone="success" to="/app/warehouses" />
           </div>
 
-          <div className="mt-6 rounded-2xl border border-border bg-card p-6 shadow-sm">
+          <div className="mt-6 rounded-2xl border border-border bg-gradient-to-br from-card via-card to-secondary/60 p-6 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.55),inset_0_-2px_6px_0_rgba(15,23,42,0.06),0_2px_4px_rgba(15,23,42,0.08),0_16px_32px_-16px_rgba(15,23,42,0.4)]">
             <div className="mb-4 flex items-center justify-between">
               <div className="flex items-center gap-3">
                 <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-accent/10 text-accent ring-1 ring-accent/20"><Bell className="h-5 w-5" /></div>

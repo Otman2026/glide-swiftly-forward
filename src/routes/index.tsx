@@ -54,7 +54,7 @@ function Landing() {
               <Link to="/app">تسجيل الدخول</Link>
             </Button>
             <Button asChild size="sm" className="bg-accent text-accent-foreground hover:bg-accent/90">
-              <Link to="/app">تجربة مجانية</Link>
+              <Link to="/auth">طلب رمز التفعيل</Link>
             </Button>
           </div>
         </div>
@@ -82,8 +82,8 @@ function Landing() {
             </p>
             <div className="mt-10 flex flex-wrap items-center justify-center gap-4">
               <Button asChild size="lg" className="h-14 gap-2 bg-accent px-8 text-base text-accent-foreground shadow-glow hover:bg-accent/90">
-                <Link to="/app">
-                  ابدأ تجربة مجانية 14 يوم
+                <Link to="/auth">
+                  اشترك واطلب رمز التفعيل
                   <ArrowLeft className="h-5 w-5" />
                 </Link>
               </Button>
@@ -98,7 +98,7 @@ function Landing() {
               </div>
               <div className="flex items-center gap-2">
                 <CheckCircle2 className="h-4 w-4 text-success" />
-                <span>بدون رسوم إعداد</span>
+                <span>اشتراك ورمز تفعيل</span>
               </div>
               <div className="flex items-center gap-2">
                 <CheckCircle2 className="h-4 w-4 text-success" />
@@ -187,7 +187,7 @@ function Landing() {
                 <span className="text-accent">Multi-Tenant من اليوم الأول</span>
               </h2>
               <p className="mt-6 text-lg text-muted-foreground">
-                كل شركة نقل تعمل بمعزل عن الأخرى. تراخيص، اشتراكات، نسخ تجريبية،
+                كل شركة نقل تعمل بمعزل عن الأخرى. تراخيص واشتراكات ورموز تفعيل،
                 وحساب مالك النظام الوحيد SAIFO TRANSPORT System Owner لإدارة كل العملاء.
               </p>
               <div className="mt-8 space-y-4">
@@ -212,23 +212,25 @@ function Landing() {
               <div className="relative overflow-hidden rounded-2xl border border-border bg-card p-8 shadow-elegant">
                 <div className="grid grid-cols-2 gap-6">
                   {[
-                    { label: "شاحنة نشطة", value: "1,248", trend: "+12%" },
-                    { label: "رحلة هذا الشهر", value: "8,932", trend: "+24%" },
-                    { label: "معدل الاستغلال", value: "87%", trend: "+5%" },
-                    { label: "الإيرادات", value: "4.2M", trend: "+18%" },
+                    { label: "الأسطول والمركبات", desc: "حالة كل مركبة ووثائقها" },
+                    { label: "الرحلات والشحنات", desc: "من الطلب حتى التسليم" },
+                    { label: "تتبع GPS الحي", desc: "موقع المركبة عند الربط" },
+                    { label: "المداخيل والمصاريف", desc: "أرقام شركتك الحقيقية فقط" },
                   ].map((s) => (
-                    <div key={s.label} className="rounded-xl border border-border bg-background p-4">
-                      <div className="text-xs text-muted-foreground">{s.label}</div>
-                      <div className="mt-1 text-2xl font-black text-primary">{s.value}</div>
-                      <div className="mt-1 text-xs font-semibold text-success">{s.trend}</div>
+                    <div key={s.label} className="rounded-xl border border-border bg-background p-4 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.55),0_10px_20px_-12px_rgba(15,23,42,0.4)]">
+                      <div className="text-sm font-black text-primary">{s.label}</div>
+                      <div className="mt-1 text-xs font-semibold text-muted-foreground">{s.desc}</div>
                     </div>
                   ))}
                 </div>
+                <p className="mt-4 text-center text-xs text-muted-foreground">
+                  لوحة التحكم تعرض أرقام شركتك الحقيقية من بياناتك، دون أرقام ثابتة أو تجريبية.
+                </p>
                 <div className="mt-6 rounded-xl gradient-brand p-6 text-white">
                   <div className="flex items-center justify-between">
                     <div>
                       <div className="text-xs opacity-80">لوحة KPI الاحترافية</div>
-                      <div className="mt-1 text-xl font-bold">أفضل أداء منذ التأسيس</div>
+                      <div className="mt-1 text-xl font-bold">أداء شركتك من بياناتها الحقيقية</div>
                     </div>
                     <BarChart3 className="h-10 w-10 text-accent" />
                   </div>
@@ -244,12 +246,12 @@ function Landing() {
         <div className="mx-auto max-w-4xl px-6 text-center">
           <h2 className="text-4xl font-black md:text-5xl">جاهز لنقل شركتك للاحترافية؟</h2>
           <p className="mt-4 text-lg opacity-80">
-            ابدأ تجربة مجانية لمدة 14 يوم — بدون بطاقة ائتمان، بدون التزام.
+            الاستعمال باشتراك نشط ورمز تفعيل من مالك النظام. أنشئ حسابك ثم اطلب رمز التفعيل من واجهة الدخول.
           </p>
           <div className="mt-8 flex flex-wrap items-center justify-center gap-4">
             <Button asChild size="lg" className="h-14 gap-2 bg-accent px-8 text-base text-accent-foreground hover:bg-accent/90">
-              <Link to="/app">
-                ابدأ الآن مجاناً
+              <Link to="/auth">
+                إنشاء حساب وطلب رمز التفعيل
                 <ArrowLeft className="h-5 w-5" />
               </Link>
             </Button>
