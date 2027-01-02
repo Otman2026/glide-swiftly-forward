@@ -56,22 +56,13 @@ const PLANS: Array<{
   features: string[];
 }> = [
   {
-    key: "trial",
-    name: "Trial",
-    price: 0,
-    users: "5 مستخدمين",
-    vehicles: "10 مركبات",
-    badge: "تجربة",
-    features: ["CRM + TMS", "إدارة الأسطول", "فواتير أساسية"],
-  },
-  {
     key: "starter",
     name: "Starter",
     price: 490,
     users: "10 مستخدمين",
     vehicles: "20 مركبة",
     badge: "للشركات الصغيرة",
-    features: ["كل أدوات التجربة", "تنبيهات الوثائق", "تقارير تشغيلية"],
+    features: ["CRM + TMS وإدارة الأسطول", "تنبيهات الوثائق", "تقارير تشغيلية"],
   },
   {
     key: "professional",

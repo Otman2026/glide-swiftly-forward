@@ -8,6 +8,7 @@ import {
   Wallet, Receipt, Bell, AlertTriangle, TrendingUp, TrendingDown, HandCoins, CircleDollarSign, Satellite,
 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
+import { fetchAllPages } from "@/lib/pagination";
 import {
   accrualRevenue, collectedCash, customerReceivable, expenseByCategory,
   monthlySeries, netProfit, operatingCost,
@@ -55,14 +56,14 @@ function DashboardHome() {
           supabase.from("shipments").select("*", opts).is("archived_at", null),
           supabase.from("trips").select("*", opts).is("archived_at", null),
           supabase.from("warehouses").select("*", opts),
-          supabase.from("transport_orders").select("price,status,currency,delivery_date,created_at,archived_at"),
-          supabase.from("invoices").select("total,paid_amount,status,archived_at"),
-          supabase.from("expenses").select("amount,category,expense_date,archived_at"),
-          supabase.from("fuel_logs").select("cost,fuel_date,created_at"),
-          supabase.from("maintenance_records").select("cost,status,completed_date,created_at,archived_at"),
-          supabase.from("incidents").select("repair_cost,incident_date,created_at"),
+          fetchAllPages((off, lim) => (supabase.from("transport_orders").select("price,status,currency,delivery_date,created_at,archived_at").range(off, off + lim - 1) as any)).then((data) => ({ data, error: null }), (e) => ({ data: [], error: e })),
+          fetchAllPages((off, lim) => (supabase.from("invoices").select("total,paid_amount,status,archived_at").range(off, off + lim - 1) as any)).then((data) => ({ data, error: null }), (e) => ({ data: [], error: e })),
+          fetchAllPages((off, lim) => (supabase.from("expenses").select("amount,category,expense_date,archived_at").range(off, off + lim - 1) as any)).then((data) => ({ data, error: null }), (e) => ({ data: [], error: e })),
+          fetchAllPages((off, lim) => (supabase.from("fuel_logs").select("cost,fuel_date,created_at").range(off, off + lim - 1) as any)).then((data) => ({ data, error: null }), (e) => ({ data: [], error: e })),
+          fetchAllPages((off, lim) => (supabase.from("maintenance_records").select("cost,status,completed_date,created_at,archived_at").range(off, off + lim - 1) as any)).then((data) => ({ data, error: null }), (e) => ({ data: [], error: e })),
+          fetchAllPages((off, lim) => (supabase.from("incidents").select("repair_cost,incident_date,created_at").range(off, off + lim - 1) as any)).then((data) => ({ data, error: null }), (e) => ({ data: [], error: e })),
           supabase.from("notifications").select("id,title,message,severity,created_at,link").order("created_at", { ascending: false }).limit(5),
-          supabase.from("gps_devices").select("last_seen_at").is("archived_at", null),
+          fetchAllPages((off, lim) => (supabase.from("gps_devices").select("last_seen_at").is("archived_at", null).range(off, off + lim - 1) as any)).then((data) => ({ data, error: null }), (e) => ({ data: [], error: e })),
           supabase.from("traccar_configs").select("enabled,last_sync_at").maybeSingle(),
         ]);
       const firstError = [orders, invoices, expenses, fuel, maint, incidents].find((r) => r.error)?.error;
@@ -86,7 +87,7 @@ function DashboardHome() {
         series: monthlySeries(orders.data as never, expenses.data as never, fuel.data as never, maint.data as never, incidents.data as never),
         categories: expenseByCategory(expenses.data as never, cost.fuel, cost.maintenance, cost.incidents),
         gpsTotal: (gps.data ?? []).length,
-        gpsLive: (gps.data ?? []).filter((g) => g.last_seen_at && Date.now() - new Date(g.last_seen_at).getTime() <= 15 * 60 * 1000).length,
+        gpsLive: (gps.data ?? []).filter((g: any) => g.last_seen_at && Date.now() - new Date(g.last_seen_at).getTime() <= 15 * 60 * 1000).length,
         gpsLastSync: gpsCfg.data?.last_sync_at ?? null,
         gpsLinked: !!gpsCfg.data?.enabled,
       });

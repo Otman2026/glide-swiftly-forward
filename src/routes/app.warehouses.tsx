@@ -2,7 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { PageHeader, EmptyState } from "@/components/dashboard-layout";
 import { StatCard } from "@/components/stat-card";
-import { Warehouse, Plus, Search, Trash2, Loader2 } from "lucide-react";
+import { Warehouse, Plus, Search, Trash2, Loader2, Pencil } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogTrigger,
@@ -35,6 +35,7 @@ function WarehousesPage() {
   const [loading, setLoading] = useState(true);
   const [q, setQ] = useState("");
   const [open, setOpen] = useState(false);
+  const [editId, setEditId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [form, setForm] = useState({
     name: "", code: "", city: "", address: "", capacity_m3: "", manager_name: "", phone: "",
@@ -58,7 +59,7 @@ function WarehousesPage() {
     setSaving(true);
     const profile = { tenant_id: await fetchOwnTenantId() };
     if (!profile?.tenant_id) { toast.error("لا توجد شركة مرتبطة بحسابك"); setSaving(false); return; }
-    const { error } = await supabase.from("warehouses").insert({
+    const payload = {
       tenant_id: profile.tenant_id,
       name: form.name,
       code: form.code || null,
@@ -67,10 +68,13 @@ function WarehousesPage() {
       capacity_m3: form.capacity_m3 ? Number(form.capacity_m3) : null,
       manager_name: form.manager_name || null,
       phone: form.phone || null,
-    });
+    };
+    const { error } = editId
+      ? await supabase.from("warehouses").update(payload).eq("id", editId)
+      : await supabase.from("warehouses").insert(payload);
     setSaving(false);
     if (error) { toast.error(error.message); return; }
-    toast.success("تم إضافة المستودع");
+    toast.success(editId ? "تم تحديث المستودع" : "تم إضافة المستودع"); setEditId(null);
     setOpen(false);
     setForm({ name: "", code: "", city: "", address: "", capacity_m3: "", manager_name: "", phone: "" });
     load();
@@ -107,14 +111,14 @@ function WarehousesPage() {
                 { key: "status", label: "الحالة" },
               ]}
             />
-            <Dialog open={open} onOpenChange={setOpen}>
+            <Dialog open={open} onOpenChange={(o) => { setOpen(o); if (!o) setEditId(null); }}>
               <DialogTrigger asChild>
                 <Button className="gap-2 bg-accent text-accent-foreground hover:bg-accent/90">
                   <Plus className="h-4 w-4" /> مستودع جديد
                 </Button>
               </DialogTrigger>
             <DialogContent dir="rtl">
-              <DialogHeader><DialogTitle>إضافة مستودع</DialogTitle></DialogHeader>
+              <DialogHeader><DialogTitle>{editId ? "تعديل مستودع" : "إضافة مستودع"}</DialogTitle></DialogHeader>
               <form onSubmit={onCreate} className="space-y-4">
                 <div className="grid grid-cols-2 gap-3">
                   <div><Label>الاسم *</Label><Input required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></div>
@@ -183,6 +187,7 @@ function WarehousesPage() {
                   <td className="p-4">{r.manager_name ?? "—"}</td>
                   <td className="p-4 text-muted-foreground" dir="ltr">{r.phone ?? "—"}</td>
                   <td className="p-4">
+                    <Button variant="ghost" size="sm" onClick={() => { setEditId(r.id); setForm({ name: r.name, code: r.code ?? "", city: r.city ?? "", address: r.address ?? "", capacity_m3: r.capacity_m3 ? String(r.capacity_m3) : "", manager_name: r.manager_name ?? "", phone: r.phone ?? "" }); setOpen(true); }}><Pencil className="h-4 w-4" /></Button>
                     <Button variant="ghost" size="sm" onClick={() => onDelete(r.id)} className="text-destructive hover:bg-destructive/10 hover:text-destructive">
                       <Trash2 className="h-4 w-4" />
                     </Button>

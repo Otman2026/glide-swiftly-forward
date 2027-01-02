@@ -7,6 +7,7 @@ import { ReadOnlyBanner } from "@/components/read-only-banner";
 import { InstallAppButton } from "@/components/install-app-button";
 import { lockBiometric } from "@/lib/biometric";
 import { canSeeRoute, type MatrixOverride } from "@/lib/permissions";
+import { t, dirFor, type Lang } from "@/lib/i18n";
 import {
   LayoutDashboard,
   Users,
@@ -133,6 +134,14 @@ export function DashboardLayout() {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const navigate = useNavigate();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [lang, setLang] = useState<Lang>(() => (typeof window !== "undefined" && localStorage.getItem("saifo_lang") === "fr" ? "fr" : "ar"));
+  const [searchQ, setSearchQ] = useState("");
+  const [searchHits, setSearchHits] = useState<Array<{ label: string; sub: string; to: string }>>([]);
+  useEffect(() => {
+    localStorage.setItem("saifo_lang", lang);
+    document.documentElement.lang = lang;
+    document.documentElement.dir = dirFor(lang);
+  }, [lang]);
   const [unread, setUnread] = useState(0);
   const [isSysOwner, setIsSysOwner] = useState(false);
   const [canEditBrand, setCanEditBrand] = useState(false);
@@ -159,6 +168,32 @@ export function DashboardLayout() {
     ends_at: null,
   });
 
+  useEffect(() => {
+    const q = searchQ.trim();
+    if (q.length < 2) { setSearchHits([]); return; }
+    const timer = setTimeout(async () => {
+      const like = `%${q}%`;
+      const specs: Array<[string, string, string, string]> = [
+        ["customers", "name", "العملاء", "/app/customers"],
+        ["vehicles", "plate_number", "المركبات", "/app/vehicles"],
+        ["drivers", "full_name", "السائقون", "/app/drivers"],
+        ["transport_orders", "order_number", "أوامر النقل", "/app/orders"],
+        ["invoices", "invoice_number", "الفواتير", "/app/invoices"],
+        ["contracts", "contract_number", "العقود", "/app/contracts"],
+      ];
+      const visible = specs.filter(([, , , to]) => canSeeRoute({ route: to, plan: me.plan, roles: myRoles, overrides: matrixOverrides, isSystemOwner: isSysOwner }));
+      const results = await Promise.all(visible.map(async ([table, col, sub, to]) => {
+        const { data } = await (supabase as any).from(table).select(`id,${col}`).ilike(col, like).limit(5);
+        return (data ?? []).map((r: any) => ({ label: String(r[col] ?? r.id), sub: t(lang, sub), to }));
+      }));
+      const sectionHits = NAV.flatMap((g) => g.items)
+        .filter((i) => (i.label.includes(q) || t(lang, i.label).toLowerCase().includes(q.toLowerCase())) && canSeeRoute({ route: i.to, plan: me.plan, roles: myRoles, overrides: matrixOverrides, isSystemOwner: isSysOwner }))
+        .map((i) => ({ label: t(lang, i.label), sub: t(lang, "الأقسام"), to: i.to }));
+      setSearchHits([...sectionHits, ...results.flat()].slice(0, 12));
+    }, 250);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchQ, lang, me.plan, myRoles, matrixOverrides, isSysOwner]);
   useEffect(() => {
     (async () => {
       const { data: u } = await supabase.auth.getUser();
@@ -264,7 +299,7 @@ export function DashboardLayout() {
 
 
   return (
-    <div className="flex min-h-screen bg-secondary/40" dir="rtl">
+    <div className="flex min-h-screen bg-secondary/40" dir={dirFor(lang)}>
       {/* Mobile overlay */}
       {mobileOpen && (
         <div
@@ -277,7 +312,7 @@ export function DashboardLayout() {
       <aside
         className={`${
           mobileOpen ? "flex" : "hidden"
-        } fixed inset-y-0 right-0 z-50 w-72 flex-col border-l border-sidebar-border bg-sidebar text-sidebar-foreground lg:static lg:z-auto lg:flex`}
+        } fixed inset-y-0 start-0 z-50 w-72 flex-col border-e border-sidebar-border bg-sidebar text-sidebar-foreground lg:static lg:z-auto lg:flex`}
       >
         <div className="flex items-center justify-between gap-3 border-b border-sidebar-border px-6 py-5">
           <div className="flex items-center gap-3">
@@ -285,7 +320,7 @@ export function DashboardLayout() {
               <Truck className="h-5 w-5 text-white" strokeWidth={2.5} />
             </div>
             <div>
-              <div className="text-sm font-black leading-tight">{brandName} <span dir="ltr" className="text-[10px] font-bold text-accent">v14</span></div>
+              <div className="text-sm font-black leading-tight">{brandName} <span dir="ltr" className="text-[10px] font-bold text-accent">v15</span></div>
               {brandTagline && (
                 <div className="-mt-0.5 text-[10px] font-bold tracking-widest text-accent">
                   {brandTagline}
@@ -321,9 +356,9 @@ export function DashboardLayout() {
               canSeeRoute({ route: item.to, plan: me.plan, roles: myRoles, overrides: matrixOverrides, isSystemOwner: isSysOwner }),
             ),
           })).filter((g) => g.items.length > 0).map((group) => (
-            <div key={group.title} className="mb-6">
+            <div key={t(lang, group.title)} className="mb-6">
               <div className="mb-2 px-3 text-[10px] font-bold uppercase tracking-widest text-sidebar-foreground/50">
-                {group.title}
+                {t(lang, group.title)}
               </div>
               <div className="space-y-0.5">
                 {group.items.map((item) => {
@@ -341,7 +376,7 @@ export function DashboardLayout() {
                       }`}
                     >
                       <item.icon className="h-4 w-4" />
-                      <span>{item.label}</span>
+                      <span>{t(lang, item.label)}</span>
                     </Link>
                   );
                 })}
@@ -392,26 +427,37 @@ export function DashboardLayout() {
               <Home className="h-4 w-4" />
             </Link>
             <div className="relative hidden md:block">
-              <Search className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+              <Search className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
               <input
                 type="search"
-                placeholder="بحث عن قسم..."
+                placeholder={t(lang, "بحث شامل...")}
+                value={searchQ}
+                onChange={(e) => setSearchQ(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key !== "Enter") return;
-                  const q = (e.target as HTMLInputElement).value.trim();
-                  if (!q) return;
-                  const hit = NAV.flatMap((g) => g.items).find(
-                    (item) =>
-                      item.label.includes(q) &&
-                      canSeeRoute({ route: item.to, plan: me.plan, roles: myRoles, overrides: matrixOverrides, isSystemOwner: isSysOwner }),
-                  );
-                  if (hit) navigate({ to: hit.to as never });
+                  if (e.key !== "Enter" || !searchHits[0]) return;
+                  navigate({ to: searchHits[0].to as never });
+                  setSearchQ("");
                 }}
-                className="h-10 w-64 rounded-lg border border-border bg-secondary/60 pl-4 pr-10 text-sm focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/20 xl:w-96"
+                className="h-10 w-64 rounded-lg border border-border bg-secondary/60 ps-10 pe-4 text-sm focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/20 xl:w-96"
               />
+              {searchHits.length > 0 && (
+                <div className="absolute start-0 top-12 z-50 w-80 max-w-[90vw] overflow-hidden rounded-xl border border-border bg-card shadow-xl">
+                  {searchHits.map((h, i) => (
+                    <button key={i} className="flex w-full items-center justify-between gap-3 px-4 py-2.5 text-start text-sm hover:bg-secondary"
+                      onClick={() => { navigate({ to: h.to as never }); setSearchQ(""); }}>
+                      <span className="truncate font-semibold">{h.label}</span>
+                      <span className="shrink-0 text-xs text-muted-foreground">{h.sub}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
           <div className="flex items-center gap-2">
+            <button onClick={() => setLang(lang === "ar" ? "fr" : "ar")} title={lang === "ar" ? "Français" : "العربية"}
+              className="flex h-10 items-center rounded-lg border border-border bg-background px-3 text-sm font-bold hover:bg-secondary">
+              {lang === "ar" ? "FR" : "عربي"}
+            </button>
             <InstallAppButton />
             {subscriptionLabel && (
               <Link
@@ -440,7 +486,7 @@ export function DashboardLayout() {
               className="flex h-10 items-center gap-2 rounded-lg border border-border bg-background px-3 text-sm font-semibold hover:bg-destructive/10 hover:text-destructive hover:border-destructive/30"
             >
               <LogOut className="h-4 w-4" />
-              <span className="hidden sm:inline">خروج</span>
+              <span className="hidden sm:inline">{t(lang, "خروج")}</span>
             </button>
           </div>
         </header>
@@ -472,11 +518,12 @@ export function PageHeader({
   subtitle?: string;
   action?: React.ReactNode;
 }) {
+  const lang: Lang = typeof window !== "undefined" && localStorage.getItem("saifo_lang") === "fr" ? "fr" : "ar";
   return (
     <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
       <div>
-        <h1 className="text-2xl font-black text-primary md:text-3xl">{title}</h1>
-        {subtitle && <p className="mt-1 text-sm text-muted-foreground">{subtitle}</p>}
+        <h1 className="text-2xl font-black text-primary md:text-3xl">{t(lang, title)}</h1>
+        {subtitle && <p className="mt-1 text-sm text-muted-foreground">{t(lang, subtitle)}</p>}
       </div>
       {action}
     </div>

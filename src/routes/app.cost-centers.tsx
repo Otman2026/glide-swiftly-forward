@@ -39,10 +39,16 @@ function CostCentersPage() {
     else {
       setRows(data ?? []);
       // aggregate expenses per cost center
-      const { data: exp } = await (supabase as any)
-        .from("expenses").select("cost_center_id,amount,category,archived_at").not("cost_center_id", "is", null).is("archived_at", null);
+      const [{ data: exp }, { data: fuel }, { data: maint }] = await Promise.all([
+        (supabase as any).from("expenses").select("cost_center_id,amount,category,archived_at").not("cost_center_id", "is", null).is("archived_at", null),
+        (supabase as any).from("fuel_logs").select("cost_center_id,cost").not("cost_center_id", "is", null),
+        (supabase as any).from("maintenance_records").select("cost_center_id,cost,status,archived_at").not("cost_center_id", "is", null).is("archived_at", null).eq("status", "completed"),
+      ]);
       const map: Record<string, number> = {};
-      (exp ?? []).filter((e: any) => e.category !== "fuel" && e.category !== "maintenance").forEach((e: any) => { map[e.cost_center_id] = (map[e.cost_center_id] || 0) + Number(e.amount || 0); });
+      const add = (id: string, v: unknown) => { map[id] = (map[id] || 0) + Number(v || 0); };
+      (exp ?? []).filter((e: any) => e.category !== "fuel" && e.category !== "maintenance").forEach((e: any) => add(e.cost_center_id, e.amount));
+      (fuel ?? []).forEach((e: any) => add(e.cost_center_id, e.cost));
+      (maint ?? []).forEach((e: any) => add(e.cost_center_id, e.cost));
       setTotals(map);
     }
     setLoading(false);
@@ -98,7 +104,7 @@ function CostCentersPage() {
 
   return (
     <>
-      <PageHeader title="مراكز التكلفة" subtitle="إدارة مراكز التكلفة وربطها بالمصاريف والرحلات والمركبات."
+      <PageHeader title="مراكز التكلفة" subtitle="المصروف هنا مجموع المصاريف اليدوية والوقود والصيانة المكتملة المرتبطة بالمركز مرة واحدة؛ الحوادث بلا حقل مركز بعد فلا تدخل هذا المجموع."
         action={<Button className="gap-2 bg-accent text-accent-foreground hover:bg-accent/90" onClick={() => { setEditId(null); setForm(empty); setOpen(true); }}>
           <Plus className="h-4 w-4" /> مركز جديد</Button>} />
 

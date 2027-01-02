@@ -13,6 +13,8 @@ import {
 } from "@/components/ui/select";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
+import { contractSummary } from "@/lib/finance-reports";
+import { fetchAllPages } from "@/lib/pagination";
 import { fetchOwnTenantId } from "@/lib/company";
 import { exportToCSV } from "@/lib/csv";
 import { printHTML, esc } from "@/lib/print";
@@ -41,6 +43,7 @@ const emptyForm = { contract_number: "", title: "", customer_id: "", status: "dr
 function ContractsPage() {
   const [rows, setRows] = useState<Contract[]>([]);
   const [customers, setCustomers] = useState<{ id: string; name: string }[]>([]);
+  const [invoices, setInvoices] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [q, setQ] = useState("");
   const [statusFilter, setStatusFilter] = useState<"all" | Status>("all");
@@ -51,12 +54,14 @@ function ContractsPage() {
 
   const load = async () => {
     setLoading(true);
-    const [c, cust] = await Promise.all([
+    const [c, cust, inv] = await Promise.all([
       supabase.from("contracts")
         .select("id,contract_number,title,description,status,start_date,end_date,value,currency,customer_id,customers(name)")
         .order("created_at", { ascending: false }),
       supabase.from("customers").select("id,name").order("name"),
+      fetchAllPages((off, lim) => (supabase.from("invoices").select("customer_id,total,paid_amount,status,archived_at").range(off, off + lim - 1) as any)).then((data) => ({ data })),
     ]);
+    setInvoices(inv.data ?? []);
     if (c.error) toast.error(c.error.message);
     else setRows((c.data ?? []) as unknown as Contract[]);
     setCustomers(cust.data ?? []);
@@ -173,7 +178,7 @@ function ContractsPage() {
 
   return (
     <>
-      <PageHeader title="العقود" subtitle="إدارة عقود العملاء: النشطة، المسودة، المنتهية"
+      <PageHeader title="العقود" subtitle="قيمة العقد مقابل مفوتر ومحصّل ومتبقي فواتير عميله؛ قيمة العقد ليست إيرادًا ولا تُعدّ مرتين"
         action={
           <div className="flex gap-2">
             <Button variant="outline" onClick={onExport} className="gap-2"><Download className="h-4 w-4" /> CSV</Button>
@@ -262,6 +267,7 @@ function ContractsPage() {
                 <th className="p-4 text-right font-semibold">من</th>
                 <th className="p-4 text-right font-semibold">إلى</th>
                 <th className="p-4 text-right font-semibold">القيمة</th>
+                <th className="p-4 text-right font-semibold">المفوتر / المحصّل / المتبقي</th>
                 <th className="p-4 text-right font-semibold">الحالة</th>
                 <th className="p-4 text-right font-semibold">إجراءات</th>
               </tr>
@@ -275,6 +281,7 @@ function ContractsPage() {
                   <td className="p-4" dir="ltr">{c.start_date ?? "—"}</td>
                   <td className="p-4" dir="ltr">{c.end_date ?? "—"}</td>
                   <td className="p-4 font-semibold">{c.value ? `${Number(c.value).toLocaleString()} ${c.currency}` : "—"}</td>
+                  <td className="p-4 text-xs">{(() => { const sum = contractSummary(c.value, invoices.filter((i) => i.customer_id === c.customer_id) as never); return `${sum.invoiced.toLocaleString()} / ${sum.collected.toLocaleString()} / ${sum.remaining.toLocaleString()} ${c.currency ?? "MAD"}${sum.uninvoiced !== null ? ` · غير مفوتر: ${sum.uninvoiced.toLocaleString()}` : ""}`; })()}</td>
                   <td className="p-4">
                     <span className={`inline-flex rounded-md px-2 py-1 text-xs font-semibold ${STATUS_COLOR[c.status]}`}>
                       {STATUS_LABEL[c.status]}
