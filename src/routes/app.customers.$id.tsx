@@ -5,6 +5,7 @@ import { Loader2, ArrowRight, User, Phone, Mail, MapPin, FileText, Receipt, Truc
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
+import { customerStatement } from "@/lib/accounting";
 
 export const Route = createFileRoute("/app/customers/$id")({ component: Customer360Page });
 
@@ -25,8 +26,8 @@ function Customer360Page() {
         supabase.from("customers").select("*").eq("id", id).maybeSingle(),
         supabase.from("contracts").select("id,contract_number,start_date,end_date,value,status,archived_at").eq("customer_id", id).order("created_at", { ascending: false }),
         supabase.from("invoices").select("id,invoice_number,total,paid_amount,status,issue_date,due_date,archived_at").eq("customer_id", id).order("issue_date", { ascending: false }),
-        supabase.from("trips").select("id,trip_number,status,revenue,start_date,end_date").eq("customer_id", id).order("created_at", { ascending: false }).limit(20),
-        supabase.from("transport_orders").select("id,order_number,status,origin,destination,created_at").eq("customer_id", id).order("created_at", { ascending: false }).limit(20),
+        supabase.from("trips").select("id,trip_number,status,revenue,start_date,end_date,archived_at").eq("customer_id", id).order("created_at", { ascending: false }),
+        supabase.from("transport_orders").select("id,order_number,status,origin,destination,created_at,archived_at").eq("customer_id", id).order("created_at", { ascending: false }),
         supabase.from("documents").select("id,title,doc_type,created_at").eq("customer_id", id).order("created_at", { ascending: false }).limit(20),
       ]);
       if (c.error) toast.error(c.error.message);
@@ -43,11 +44,11 @@ function Customer360Page() {
   if (loading) return <div className="flex items-center justify-center py-16"><Loader2 className="h-6 w-6 animate-spin text-accent" /></div>;
   if (!customer) return <div className="p-8 text-center text-muted-foreground">لم يتم العثور على العميل.</div>;
 
-  const issued = invoices.filter((i) => !i.archived_at && ["sent","partial","paid","overdue"].includes(i.status));
-  const totalInvoiced = issued.reduce((s, i) => s + Number(i.total || 0), 0);
-  const totalPaid = issued.reduce((s, i) => s + Math.min(Number(i.paid_amount || 0), Number(i.total || 0)), 0);
-  const outstanding = Math.max(totalInvoiced - totalPaid, 0);
-  const revenue = trips.filter((t) => t.status === "completed").reduce((s, t) => s + Number(t.revenue || 0), 0);
+  const st = customerStatement(invoices as never);
+  const totalInvoiced = st.invoiced;
+  const totalPaid = st.paid;
+  const outstanding = st.due;
+  const revenue = trips.filter((t) => t.status === "completed" && !t.archived_at).reduce((s, t) => s + Number(t.revenue || 0), 0);
 
   return (
     <>
@@ -61,7 +62,7 @@ function Customer360Page() {
         <Stat label="إجمالي الفواتير" value={totalInvoiced.toLocaleString()} icon={Receipt} />
         <Stat label="مدفوعات" value={totalPaid.toLocaleString()} icon={Receipt} accent="text-emerald-600" />
         <Stat label="مستحقات" value={outstanding.toLocaleString()} icon={Receipt} accent="text-destructive" />
-        <Stat label="إيرادات الرحلات" value={revenue.toLocaleString()} icon={Truck} />
+        <Stat label="إيرادات الرحلات المكتملة (تشغيلية)" value={revenue.toLocaleString()} icon={Truck} />
       </div>
 
       <div className="grid gap-6 md:grid-cols-3 mb-6">
@@ -80,8 +81,8 @@ function Customer360Page() {
         <InfoCard title="ملخص النشاط">
           <Row label="عدد العقود" value={String(contracts.length)} />
           <Row label="عدد الفواتير" value={String(invoices.length)} />
-          <Row label="عدد الرحلات" value={String(trips.length)} />
-          <Row label="أوامر النقل" value={String(orders.length)} />
+          <Row label="عدد الرحلات" value={String(trips.filter((t) => !t.archived_at).length)} />
+          <Row label="أوامر النقل" value={String(orders.filter((o) => !o.archived_at).length)} />
         </InfoCard>
       </div>
 

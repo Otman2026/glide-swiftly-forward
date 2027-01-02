@@ -32,7 +32,7 @@ type Notif = { id: string; title: string; message: string | null; severity: stri
 
 const CAT_LABEL: Record<string, string> = {
   fuel: "الوقود", salary: "الرواتب", maintenance: "الصيانة", insurance: "التأمين",
-  tolls: "الرسوم الطرقية", other: "أخرى",
+  tolls: "الرسوم الطرقية", other: "أخرى", incidents: "الحوادث",
 };
 const PIE_COLORS = ["#0ea5e9", "#f59e0b", "#ef4444", "#22c55e", "#8b5cf6", "#64748b", "#ec4899"];
 
@@ -47,25 +47,25 @@ function DashboardHome() {
       const [c, ct, v, va, d, o, sh, tr, wh, orders, invoices, expenses, fuel, maint, incidents, notif, gps, gpsCfg] =
         await Promise.all([
           supabase.from("customers").select("*", opts).is("archived_at", null),
-          supabase.from("contracts").select("*", opts),
+          supabase.from("contracts").select("*", opts).is("archived_at", null),
           supabase.from("vehicles").select("*", opts).is("archived_at", null),
           supabase.from("vehicles").select("*", opts).is("archived_at", null).eq("status", "available"),
           supabase.from("drivers").select("*", opts).is("archived_at", null),
-          supabase.from("transport_orders").select("*", opts),
-          supabase.from("shipments").select("*", opts),
-          supabase.from("trips").select("*", opts),
+          supabase.from("transport_orders").select("*", opts).is("archived_at", null),
+          supabase.from("shipments").select("*", opts).is("archived_at", null),
+          supabase.from("trips").select("*", opts).is("archived_at", null),
           supabase.from("warehouses").select("*", opts),
           supabase.from("transport_orders").select("price,status,currency,delivery_date,created_at,archived_at"),
           supabase.from("invoices").select("total,paid_amount,status,archived_at"),
           supabase.from("expenses").select("amount,category,expense_date,archived_at"),
           supabase.from("fuel_logs").select("cost,fuel_date,created_at"),
-          supabase.from("maintenance_records").select("cost,status,completed_date,created_at"),
-          supabase.from("incidents").select("repair_cost"),
+          supabase.from("maintenance_records").select("cost,status,completed_date,created_at,archived_at"),
+          supabase.from("incidents").select("repair_cost,incident_date,created_at"),
           supabase.from("notifications").select("id,title,message,severity,created_at,link").order("created_at", { ascending: false }).limit(5),
           supabase.from("gps_devices").select("last_seen_at").is("archived_at", null),
           supabase.from("traccar_configs").select("enabled,last_sync_at").maybeSingle(),
         ]);
-      const firstError = [orders, invoices, expenses, fuel, maint].find((r) => r.error)?.error;
+      const firstError = [orders, invoices, expenses, fuel, maint, incidents].find((r) => r.error)?.error;
       if (firstError) setError(firstError.message);
       const cost = operatingCost({
         expenses: expenses.data as never, fuel: fuel.data as never,
@@ -83,8 +83,8 @@ function DashboardHome() {
         expenses: cost.total,
         unpaidInvoices: inv.filter((i) => !i.archived_at && ["sent", "partial", "overdue"].includes(i.status)).length,
         paidInvoices: inv.filter((i) => !i.archived_at && i.status === "paid").length,
-        series: monthlySeries(orders.data as never, expenses.data as never, fuel.data as never, maint.data as never),
-        categories: expenseByCategory(expenses.data as never, cost.fuel, cost.maintenance),
+        series: monthlySeries(orders.data as never, expenses.data as never, fuel.data as never, maint.data as never, incidents.data as never),
+        categories: expenseByCategory(expenses.data as never, cost.fuel, cost.maintenance, cost.incidents),
         gpsTotal: (gps.data ?? []).length,
         gpsLive: (gps.data ?? []).filter((g) => g.last_seen_at && Date.now() - new Date(g.last_seen_at).getTime() <= 15 * 60 * 1000).length,
         gpsLastSync: gpsCfg.data?.last_sync_at ?? null,
@@ -111,7 +111,7 @@ function DashboardHome() {
         <>
           <div className="mb-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <StatCard label="إجمالي المداخيل (مسلّمة)" value={fmt(stats.revenue)} suffix="MAD" icon={Wallet} tone="success" to="/app/orders" hint="طلبات مسلّمة HT" />
-            <StatCard label="المصاريف التشغيلية" value={fmt(stats.expenses)} suffix="MAD" icon={Receipt} tone="danger" to="/app/finance" hint="يدوي + وقود + صيانة مكتملة" />
+            <StatCard label="المصاريف التشغيلية" value={fmt(stats.expenses)} suffix="MAD" icon={Receipt} tone="danger" to="/app/finance" hint="يدوي + وقود + صيانة مكتملة + حوادث" />
             <StatCard label="صافي الأرباح" value={fmt(profit)} suffix="MAD" icon={profit >= 0 ? TrendingUp : TrendingDown} tone={profit >= 0 ? "brand" : "danger"} hint={profit >= 0 ? "ربحية إيجابية" : "خسارة تشغيلية"} />
             <StatCard label="المحصّل من العملاء" value={fmt(stats.collected)} suffix="MAD" icon={HandCoins} tone="info" to="/app/invoices" hint="أداء فواتير فعلي" />
             <StatCard label="مستحقات العملاء" value={fmt(stats.receivable)} suffix="MAD" icon={CircleDollarSign} tone="warning" to="/app/invoices" hint="فواتير صادرة غير مؤداة" />

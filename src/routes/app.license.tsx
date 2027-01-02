@@ -173,7 +173,7 @@ function LicensePage() {
               <tbody className="divide-y divide-border">
                 {licenses.map((l) => (
                   <tr key={l.id}>
-                    <td className="px-4 py-2 font-mono text-xs" dir="ltr">{l.license_key}</td>
+                    <td className="px-4 py-2 font-mono text-xs" dir="ltr">{l.license_key ? `••••${l.license_key.slice(-4)}` : "—"}</td>
                     <td className="px-4 py-2 font-semibold">{l.plan_key}</td>
                     <td className="px-4 py-2 text-xs">
                       {l.max_users ?? "∞"} مستخدم / {l.max_vehicles ?? "∞"} مركبة
@@ -204,7 +204,7 @@ function LicensePage() {
         )}
         {activeLicense && (
           <div className="border-t border-border bg-success/5 px-4 py-2 text-xs text-success">
-            ✓ الترخيص الفعّال: {activeLicense.license_key} — {activeLicense.plan_key}
+            ✓ الترخيص الفعّال: ••••{activeLicense.license_key?.slice(-4)} — {activeLicense.plan_key}
           </div>
         )}
       </div>

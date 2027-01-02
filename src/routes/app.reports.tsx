@@ -8,6 +8,7 @@ import autoTable from "jspdf-autotable";
 import * as XLSX from "xlsx";
 import { printHTML, esc } from "@/lib/print";
 import { StatCard as SharedStatCard } from "@/components/stat-card";
+import { accrualRevenue, customerStatement, operatingCost } from "@/lib/accounting";
 
 export const Route = createFileRoute("/app/reports")({
   component: ReportsPage,
@@ -93,16 +94,16 @@ function ReportsPage() {
     const fromIso = `${from}T00:00:00Z`;
     const toIso = `${to}T23:59:59Z`;
     const [orders, expenses, fuel, maintenance, incidents, vehicles, customers, drivers, trips, invs] = await Promise.all([
-      supabase.from("transport_orders").select("id,price,status,customer_id,created_at").gte("created_at", fromIso).lte("created_at", toIso),
-      supabase.from("expenses").select("amount,expense_date,category").gte("expense_date", from).lte("expense_date", to),
+      supabase.from("transport_orders").select("id,price,status,currency,customer_id,delivery_date,created_at,archived_at"),
+      supabase.from("expenses").select("amount,expense_date,category,archived_at").gte("expense_date", from).lte("expense_date", to),
       supabase.from("fuel_logs").select("liters,cost,vehicle_id,fuel_date").gte("fuel_date", from).lte("fuel_date", to),
-      supabase.from("maintenance_records").select("cost,vehicle_id,completed_date").gte("completed_date", from).lte("completed_date", to),
+      supabase.from("maintenance_records").select("cost,status,vehicle_id,completed_date,archived_at").gte("completed_date", from).lte("completed_date", to),
       supabase.from("incidents").select("repair_cost,vehicle_id,driver_id,incident_date").gte("incident_date", from).lte("incident_date", to),
       supabase.from("vehicles").select("id,plate_number,brand,model"),
       supabase.from("customers").select("id,name"),
       supabase.from("drivers").select("id,full_name"),
       supabase.from("trips").select("id,vehicle_id,driver_id,distance_km,created_at").gte("created_at", fromIso).lte("created_at", toIso),
-      supabase.from("invoices").select("id,invoice_number,customer_id,issue_date,total,status").gte("issue_date", from).lte("issue_date", to),
+      supabase.from("invoices").select("id,invoice_number,customer_id,issue_date,total,paid_amount,status,archived_at").gte("issue_date", from).lte("issue_date", to),
     ]);
     setInvoices(invs.data ?? []);
     setData({
@@ -125,15 +126,22 @@ function ReportsPage() {
   }, []);
 
   const sum = (arr: any[], k: string) => arr.reduce((a, b) => a + Number(b[k] ?? 0), 0);
+  // Revenue period is the delivery date, matching the dashboard; orders
+  // created in the period but delivered outside it do not enter revenue.
+  const ordersInPeriod = (data?.orders ?? []).filter((o: any) => {
+    const d = String(o.delivery_date ?? o.created_at ?? "").slice(0, 10);
+    return d >= from && d <= to;
+  });
 
   const pnl = useMemo(() => {
     if (!data) return null;
-    const revenue = sum(data.orders.filter((o) => o.status === "delivered"), "price");
-    const expenses = sum(data.expenses.filter((e: any) => e.category !== "fuel" && e.category !== "maintenance"), "amount");
-    const fuel = sum(data.fuel, "cost");
-    const maint = sum(data.maintenance, "cost");
-    const inc = sum(data.incidents, "repair_cost");
-    const cost = expenses + fuel + maint + inc;
+    const revenue = accrualRevenue(ordersInPeriod as never);
+    const c = operatingCost({ expenses: data.expenses as never, fuel: data.fuel as never, maintenance: data.maintenance as never, incidents: data.incidents as never });
+    const expenses = c.manual;
+    const fuel = c.fuel;
+    const maint = c.maintenance;
+    const inc = c.incidents;
+    const cost = c.total;
     return { revenue, expenses, fuel, maint, inc, cost, net: revenue - cost };
   }, [data]);
 
@@ -141,7 +149,7 @@ function ReportsPage() {
     if (!data) return [];
     return data.vehicles.map((v) => {
       const fuelCost = sum(data.fuel.filter((f) => f.vehicle_id === v.id), "cost");
-      const maintCost = sum(data.maintenance.filter((m) => m.vehicle_id === v.id), "cost");
+      const maintCost = sum(data.maintenance.filter((m) => m.vehicle_id === v.id && m.status === "completed" && !m.archived_at), "cost");
       const incCost = sum(data.incidents.filter((i) => i.vehicle_id === v.id), "repair_cost");
       const km = sum(data.trips.filter((t) => t.vehicle_id === v.id), "distance_km");
       const total = fuelCost + maintCost + incCost;
@@ -161,13 +169,13 @@ function ReportsPage() {
     if (!data) return [];
     return data.customers
       .map((c) => {
-        const orders = data.orders.filter((o) => o.customer_id === c.id);
+        const orders = ordersInPeriod.filter((o: any) => o.customer_id === c.id && !o.archived_at);
         const delivered = orders.filter((o) => o.status === "delivered");
         return {
           "العميل": c.name,
           "عدد الطلبات": orders.length,
           "المسلّم": delivered.length,
-          "الإيرادات (MAD)": sum(delivered, "price").toFixed(2),
+          "الإيرادات (MAD)": accrualRevenue(delivered as never).toFixed(2),
         };
       })
       .filter((r) => Number(r["عدد الطلبات"]) > 0)
@@ -194,15 +202,14 @@ function ReportsPage() {
   const statement = useMemo<Row[]>(() => {
     if (!data) return [];
     return data.customers.map((c) => {
-      const inv = invoices.filter((i) => i.customer_id === c.id);
-      const invoiced = sum(inv, "total");
-      const paid = sum(inv.filter((i) => i.status === "paid"), "total");
+      const st = customerStatement(invoices.filter((i) => i.customer_id === c.id) as never);
       return {
         "العميل": c.name,
-        "عدد الفواتير": inv.length,
-        "إجمالي (MAD)": invoiced.toFixed(2),
-        "مدفوع (MAD)": paid.toFixed(2),
-        "مستحق (MAD)": (invoiced - paid).toFixed(2),
+        "عدد الفواتير": st.count,
+        "إجمالي (MAD)": st.invoiced.toFixed(2),
+        "مدفوع (MAD)": st.paid.toFixed(2),
+        "مستحق (MAD)": st.due.toFixed(2),
+        "تسبيق (MAD)": st.advance.toFixed(2),
       };
     }).filter((r) => Number(r["عدد الفواتير"]) > 0)
       .sort((a, b) => Number(b["مستحق (MAD)"]) - Number(a["مستحق (MAD)"]));
@@ -216,7 +223,7 @@ function ReportsPage() {
         title="مركز التقارير"
         subtitle="تقارير مالية وتشغيلية قابلة للتصدير"
         action={(() => {
-          const exportRows = rows.length ? rows : pnlRows(pnl);
+          const exportRows = tab === "pnl" ? pnlRows(pnl) : rows;
           const base = `saifo-report-${tab}-${from}_${to}`;
           const title = `تقرير SAIFO — ${tab} — ${from} → ${to}`;
           const disabled = loading || !data;

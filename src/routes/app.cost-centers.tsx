@@ -40,9 +40,9 @@ function CostCentersPage() {
       setRows(data ?? []);
       // aggregate expenses per cost center
       const { data: exp } = await (supabase as any)
-        .from("expenses").select("cost_center_id,amount").not("cost_center_id", "is", null);
+        .from("expenses").select("cost_center_id,amount,category,archived_at").not("cost_center_id", "is", null).is("archived_at", null);
       const map: Record<string, number> = {};
-      (exp ?? []).forEach((e: any) => { map[e.cost_center_id] = (map[e.cost_center_id] || 0) + Number(e.amount || 0); });
+      (exp ?? []).filter((e: any) => e.category !== "fuel" && e.category !== "maintenance").forEach((e: any) => { map[e.cost_center_id] = (map[e.cost_center_id] || 0) + Number(e.amount || 0); });
       setTotals(map);
     }
     setLoading(false);

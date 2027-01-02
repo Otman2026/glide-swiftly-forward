@@ -2,7 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useMemo, useState } from "react";
 import { PageHeader, EmptyState } from "@/components/dashboard-layout";
 import { Wallet, Plus, Loader2, Trash2, TrendingUp, TrendingDown, Landmark, HandCoins, CircleDollarSign, Clock } from "lucide-react";
-import { collectedCash, customerReceivable } from "@/lib/accounting";
+import { accrualRevenue, collectedCash, customerAdvance, customerReceivable, expenseByCategory, operatingCost } from "@/lib/accounting";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -45,7 +45,10 @@ const CATEGORIES = [
   { k: "tolls", label: "الرسوم الطرقية" },
   { k: "other", label: "أخرى" },
 ];
-const CAT_LABEL = Object.fromEntries(CATEGORIES.map((c) => [c.k, c.label]));
+const CAT_LABEL: Record<string, string> = { ...Object.fromEntries(CATEGORIES.map((c) => [c.k, c.label])), incidents: "الحوادث" };
+// Fuel and maintenance are recorded in their own sections; entering them
+// here too would double-count, so the manual form excludes them.
+const MANUAL_CATEGORIES = CATEGORIES.filter((c) => c.k !== "fuel" && c.k !== "maintenance");
 
 function FinancePage() {
   const [expenses, setExpenses] = useState<Expense[]>([]);
@@ -53,32 +56,40 @@ function FinancePage() {
   const [receivable, setReceivable] = useState(0);
   const [revenue, setRevenue] = useState(0);
   const [extraCost, setExtraCost] = useState(0);
+  const [advance, setAdvance] = useState(0);
+  const [costBreakdown, setCostBreakdown] = useState<{ fuel: number; maintenance: number; incidents: number }>({ fuel: 0, maintenance: 0, incidents: 0 });
+  const [costCenters, setCostCenters] = useState<Array<{ id: string; name: string }>>([]);
   const [loading, setLoading] = useState(true);
   const [open, setOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [form, setForm] = useState({
     expense_date: new Date().toISOString().slice(0, 10),
-    category: "fuel",
+    category: "salary",
+    cost_center_id: "",
     description: "",
     amount: "",
   });
 
   const load = async () => {
     setLoading(true);
-    const [{ data: exp }, { data: orders }, { data: fuel }, { data: maint }, { data: invoices }] = await Promise.all([
-      supabase.from("expenses").select("id,expense_date,category,description,amount").order("expense_date", { ascending: false }),
-      supabase.from("transport_orders").select("price,currency").eq("status", "delivered"),
+    const [{ data: exp }, { data: orders }, { data: fuel }, { data: maint }, { data: invoices }, { data: incidents }, { data: centers }] = await Promise.all([
+      supabase.from("expenses").select("id,expense_date,category,description,amount,archived_at").is("archived_at", null).order("expense_date", { ascending: false }),
+      supabase.from("transport_orders").select("price,status,currency,archived_at"),
       supabase.from("fuel_logs").select("cost"),
-      supabase.from("maintenance_records").select("cost,status"),
+      supabase.from("maintenance_records").select("cost,status,archived_at"),
       supabase.from("invoices").select("total,paid_amount,status,archived_at"),
+      supabase.from("incidents").select("repair_cost"),
+      supabase.from("cost_centers").select("id,name").order("name"),
     ]);
     setCollected(collectedCash(invoices as never));
     setReceivable(customerReceivable(invoices as never));
-    const fuelTotal = (fuel ?? []).reduce((a: number, r: any) => a + Number(r.cost ?? 0), 0);
-    const maintTotal = (maint ?? []).filter((r: any) => r.status === "completed").reduce((a: number, r: any) => a + Number(r.cost ?? 0), 0);
-    setExtraCost(fuelTotal + maintTotal);
+    setAdvance(customerAdvance(invoices as never));
+    const cost = operatingCost({ expenses: exp as never, fuel: fuel as never, maintenance: maint as never, incidents: incidents as never });
+    setExtraCost(cost.fuel + cost.maintenance + cost.incidents);
+    setCostBreakdown({ fuel: cost.fuel, maintenance: cost.maintenance, incidents: cost.incidents });
     setExpenses(exp ?? []);
-    setRevenue((orders ?? []).reduce((s: number, r: any) => s + Number(r.price ?? 0), 0));
+    setCostCenters(centers ?? []);
+    setRevenue(accrualRevenue(orders as never));
     setLoading(false);
   };
 
@@ -95,12 +106,14 @@ function FinancePage() {
       category: form.category,
       description: form.description || null,
       amount: Number(form.amount),
+      cost_center_id: form.cost_center_id || null,
     });
     setSaving(false);
     if (error) return toast.error(error.message);
     toast.success("تمت الإضافة");
     setOpen(false);
-    setForm({ expense_date: new Date().toISOString().slice(0, 10), category: "fuel", description: "", amount: "" });
+    setForm({ expense_date: new Date().toISOString().slice(0, 10), category: "salary",
+    cost_center_id: "", description: "", amount: "" });
     load();
   };
 
@@ -114,11 +127,10 @@ function FinancePage() {
   const net = revenue - totalExpense;
   const margin = revenue > 0 ? (net / revenue) * 100 : 0;
 
-  const byCategory = useMemo(() => {
-    const map = new Map<string, number>();
-    expenses.forEach((e) => map.set(e.category, (map.get(e.category) ?? 0) + Number(e.amount)));
-    return Array.from(map.entries()).sort((a, b) => b[1] - a[1]);
-  }, [expenses]);
+  const byCategory = useMemo(
+    () => expenseByCategory(expenses as never, costBreakdown.fuel, costBreakdown.maintenance, costBreakdown.incidents),
+    [expenses, costBreakdown],
+  );
 
   return (
     <>
@@ -141,8 +153,19 @@ function FinancePage() {
                   <Label>الفئة *</Label>
                   <Select value={form.category} onValueChange={(v) => setForm({ ...form, category: v })}>
                     <SelectTrigger><SelectValue /></SelectTrigger>
-                    <SelectContent>{CATEGORIES.map((c) => <SelectItem key={c.k} value={c.k}>{c.label}</SelectItem>)}</SelectContent>
+                    <SelectContent>{MANUAL_CATEGORIES.map((c) => <SelectItem key={c.k} value={c.k}>{c.label}</SelectItem>)}</SelectContent>
                   </Select>
+                </div>
+                <div>
+                  <Label>مركز التكلفة (اختياري)</Label>
+                  <Select value={form.cost_center_id || "none"} onValueChange={(v) => setForm({ ...form, cost_center_id: v === "none" ? "" : v })}>
+                    <SelectTrigger><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="none">بدون مركز تكلفة</SelectItem>
+                      {costCenters.map((c) => <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}
+                    </SelectContent>
+                  </Select>
+                  <p className="mt-1 text-[11px] text-muted-foreground">الوقود والصيانة يُسجَّلان في قسميهما حتى لا يُحسبا مرتين.</p>
                 </div>
                 <div><Label>الوصف</Label><Input value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} /></div>
                 <DialogFooter><Button type="submit" disabled={saving} className="gap-2 bg-accent text-accent-foreground hover:bg-accent/90">{saving && <Loader2 className="h-4 w-4 animate-spin" />} حفظ</Button></DialogFooter>
@@ -201,7 +224,7 @@ function FinancePage() {
           <div className="rounded-xl bg-secondary/50 p-4">
             <div className="flex items-center gap-1.5 text-xs text-muted-foreground"><CircleDollarSign className="h-3.5 w-3.5" /> مستحقات العملاء (فعلي)</div>
             <div className="mt-1 text-xl font-black text-warning">{receivable.toLocaleString("fr-MA", { maximumFractionDigits: 0 })} MAD</div>
-            <div className="text-[11px] text-muted-foreground">فواتير صادرة غير مؤداة بالكامل</div>
+            <div className="text-[11px] text-muted-foreground">فواتير صادرة غير مؤداة بالكامل{advance > 0 ? ` · تسبيق عملاء منفصل: ${advance.toLocaleString("fr-MA", { maximumFractionDigits: 0 })} MAD` : ""}</div>
           </div>
           <div className="rounded-xl bg-secondary/50 p-4">
             <div className="text-xs text-muted-foreground">رصيد الصندوق / البنك</div>

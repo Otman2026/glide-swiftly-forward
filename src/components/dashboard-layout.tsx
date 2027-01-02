@@ -285,7 +285,7 @@ export function DashboardLayout() {
               <Truck className="h-5 w-5 text-white" strokeWidth={2.5} />
             </div>
             <div>
-              <div className="text-sm font-black leading-tight">{brandName} <span dir="ltr" className="text-[10px] font-bold text-accent">v13</span></div>
+              <div className="text-sm font-black leading-tight">{brandName} <span dir="ltr" className="text-[10px] font-bold text-accent">v14</span></div>
               {brandTagline && (
                 <div className="-mt-0.5 text-[10px] font-bold tracking-widest text-accent">
                   {brandTagline}
@@ -395,7 +395,18 @@ export function DashboardLayout() {
               <Search className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
               <input
                 type="search"
-                placeholder="بحث..."
+                placeholder="بحث عن قسم..."
+                onKeyDown={(e) => {
+                  if (e.key !== "Enter") return;
+                  const q = (e.target as HTMLInputElement).value.trim();
+                  if (!q) return;
+                  const hit = NAV.flatMap((g) => g.items).find(
+                    (item) =>
+                      item.label.includes(q) &&
+                      canSeeRoute({ route: item.to, plan: me.plan, roles: myRoles, overrides: matrixOverrides, isSystemOwner: isSysOwner }),
+                  );
+                  if (hit) navigate({ to: hit.to as never });
+                }}
                 className="h-10 w-64 rounded-lg border border-border bg-secondary/60 pl-4 pr-10 text-sm focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/20 xl:w-96"
               />
             </div>
@@ -434,9 +445,18 @@ export function DashboardLayout() {
           </div>
         </header>
 
-        <main className="flex-1 overflow-y-auto p-6">
+        <main className="flex-1 overflow-y-auto p-4 sm:p-6">
           <ReadOnlyBanner />
-          <Outlet />
+          {canSeeRoute({ route: pathname, plan: me.plan, roles: myRoles, overrides: matrixOverrides, isSystemOwner: isSysOwner }) ? (
+            <Outlet />
+          ) : (
+            <div className="rounded-2xl border border-destructive/40 bg-destructive/5 p-10 text-center">
+              <h2 className="text-xl font-black">هذا القسم مقفل لحسابك</h2>
+              <p className="mt-2 text-sm text-muted-foreground">
+                صلاحيتك الحالية لا تسمح بفتح هذا القسم. اطلب فتحه من مدير شركتك أو مالك النظام.
+              </p>
+            </div>
+          )}
         </main>
       </div>
     </div>

@@ -1,5 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
+import { accrualRevenue, operatingCost } from "@/lib/accounting";
 
 export const generateInsights = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
@@ -9,29 +10,38 @@ export const generateInsights = createServerFn({ method: "POST" })
 
     // Aggregate compact summary of the tenant's data
     const [orders, expenses, fuel, maint, incidents, vehicles, customers] = await Promise.all([
-      supabase.from("transport_orders").select("price,status,created_at"),
-      supabase.from("expenses").select("amount,category"),
+      supabase.from("transport_orders").select("price,status,currency,created_at,archived_at"),
+      supabase.from("expenses").select("amount,category,archived_at"),
       supabase.from("fuel_logs").select("liters,cost"),
-      supabase.from("maintenance_records").select("cost"),
+      supabase.from("maintenance_records").select("cost,status,archived_at"),
       supabase.from("incidents").select("repair_cost"),
-      supabase.from("vehicles").select("id,status"),
-      supabase.from("customers").select("id"),
+      supabase.from("vehicles").select("id,status,archived_at"),
+      supabase.from("customers").select("id,archived_at"),
     ]);
 
     const sum = (arr: any[] | null, k: string) => (arr ?? []).reduce((a, b) => a + Number(b[k] ?? 0), 0);
+    // Same unified definitions as dashboard/finance/KPI/reports: manual
+    // fuel/maintenance expenses are mirrors and never counted a second
+    // time beside fuel logs / completed maintenance.
+    const cost = operatingCost({
+      expenses: expenses.data as never, fuel: fuel.data as never,
+      maintenance: maint.data as never, incidents: incidents.data as never,
+    });
+    const liveOrders = (orders.data ?? []).filter((o: any) => !o.archived_at);
     const summary = {
-      orders_total: orders.data?.length ?? 0,
-      orders_delivered: orders.data?.filter((o: any) => o.status === "delivered").length ?? 0,
-      revenue_mad: sum(orders.data?.filter((o: any) => o.status === "delivered") ?? [], "price"),
-      expenses_mad: sum(expenses.data, "amount"),
+      orders_total: liveOrders.length,
+      orders_delivered: liveOrders.filter((o: any) => o.status === "delivered").length,
+      revenue_mad: accrualRevenue(orders.data as never),
+      expenses_mad: cost.manual,
       fuel_liters: sum(fuel.data, "liters"),
-      fuel_cost_mad: sum(fuel.data, "cost"),
-      maintenance_cost_mad: sum(maint.data, "cost"),
+      fuel_cost_mad: cost.fuel,
+      maintenance_cost_mad: cost.maintenance,
       incidents_count: incidents.data?.length ?? 0,
-      incidents_cost_mad: sum(incidents.data, "repair_cost"),
-      vehicles_total: vehicles.data?.length ?? 0,
-      vehicles_in_use: vehicles.data?.filter((v: any) => v.status === "in_use").length ?? 0,
-      customers_total: customers.data?.length ?? 0,
+      incidents_cost_mad: cost.incidents,
+      operating_cost_mad: cost.total,
+      vehicles_total: (vehicles.data ?? []).filter((v: any) => !v.archived_at).length,
+      vehicles_in_use: (vehicles.data ?? []).filter((v: any) => v.status === "in_use" && !v.archived_at).length,
+      customers_total: (customers.data ?? []).filter((c: any) => !c.archived_at).length,
     };
 
     const apiKey = process.env.LOVABLE_API_KEY;

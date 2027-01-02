@@ -29,6 +29,7 @@ import { ExportBar } from "@/components/export-bar";
 import { SearchInput, matchQuery } from "@/components/search-input";
 import { allocateInvoiceNumber, resolveAssetUrl, formatMoney, type CompanySettings } from "@/lib/company";
 import { setPrintBrand } from "@/lib/print";
+import { customerStatement, effectiveInvoiceStatus, invoiceStatusAfterPayment } from "@/lib/accounting";
 
 export const Route = createFileRoute("/app/invoices")({
   component: InvoicesPage,
@@ -48,6 +49,7 @@ type Invoice = {
   total: number;
   paid_amount: number;
   notes: string | null;
+  archived_at?: string | null;
 };
 
 type Item = { description: string; quantity: number; unit_price: number };
@@ -65,7 +67,7 @@ function InvoicesPage() {
   const [loading, setLoading] = useState(true);
   const [rows, setRows] = useState<Invoice[]>([]);
   const [customers, setCustomers] = useState<{ id: string; name: string }[]>([]);
-  const [orders, setOrders] = useState<{ id: string; order_number: string; price: number | null }[]>([]);
+  const [orders, setOrders] = useState<{ id: string; order_number: string; price: number | null; customer_id: string | null; status: string }[]>([]);
   const [tenant, setTenant] = useState<CompanySettings | null>(null);
   const [logoUrl, setLogoUrl] = useState<string | null>(null);
   const [stampUrl, setStampUrl] = useState<string | null>(null);
@@ -115,12 +117,12 @@ function InvoicesPage() {
     }
     const [{ data: inv }, { data: cust }, { data: ords }] = await Promise.all([
       supabase.from("invoices").select("*").order("issue_date", { ascending: false }),
-      supabase.from("customers").select("id, name").order("name"),
-      supabase.from("transport_orders").select("id, order_number, price").order("created_at", { ascending: false }).limit(200),
+      supabase.from("customers").select("id, name").is("archived_at", null).order("name"),
+      supabase.from("transport_orders").select("id, order_number, price, customer_id, status").is("archived_at", null).neq("status", "cancelled").order("created_at", { ascending: false }).limit(200),
     ]);
     setRows((inv ?? []) as Invoice[]);
     setCustomers((cust ?? []) as { id: string; name: string }[]);
-    setOrders((ords ?? []) as { id: string; order_number: string; price: number | null }[]);
+    setOrders((ords ?? []) as { id: string; order_number: string; price: number | null; customer_id: string | null; status: string }[]);
     setLoading(false);
   }
 
@@ -163,7 +165,7 @@ function InvoicesPage() {
       setForm((f) => ({ ...f, transport_order_id: "" }));
       return;
     }
-    setForm((f) => ({ ...f, transport_order_id: orderId }));
+    setForm((f) => ({ ...f, transport_order_id: orderId, customer_id: o.customer_id ?? f.customer_id }));
     if (o.price && items.length === 1 && !items[0].description) {
       setItems([{ description: `أمر النقل ${o.order_number}`, quantity: 1, unit_price: o.price }]);
     }
@@ -173,6 +175,15 @@ function InvoicesPage() {
     if (!tenant) return toast.error("لا يوجد ملف شركة");
     if (!form.invoice_number.trim()) return toast.error("رقم الفاتورة مطلوب");
     if (items.some((i) => !i.description.trim())) return toast.error("اكتب وصف كل بند");
+    if (!["draft", "sent"].includes(form.status)) return toast.error("حالة الإنشاء مسودة أو مُرسلة فقط؛ الأداء يُسجَّل بعد الإصدار");
+    if (totals.total <= 0) return toast.error("إجمالي الفاتورة يجب أن يكون أكبر من صفر");
+    if (form.transport_order_id) {
+      const dup = rows.find((r) => r.transport_order_id === form.transport_order_id && r.status !== "cancelled" && !r.archived_at);
+      if (dup) return toast.error(`لهذا الطلب فاتورة قائمة ${dup.invoice_number}؛ لا تُنشأ فاتورة ثانية لنفس العمل`);
+      const ord = orders.find((o) => o.id === form.transport_order_id);
+      if (ord?.customer_id && form.customer_id && ord.customer_id !== form.customer_id)
+        return toast.error("عميل الفاتورة يجب أن يكون عميل أمر النقل نفسه");
+    }
     setSaving(true);
     const { data: user } = await supabase.auth.getUser();
     const payload = {
@@ -204,14 +215,20 @@ function InvoicesPage() {
     }));
     const { error: e2 } = await supabase.from("invoice_items").insert(itemsPayload);
     setSaving(false);
-    if (e2) return toast.error(e2.message);
+    if (e2) {
+      await supabase.from("invoices").delete().eq("id", inv.id);
+      return toast.error(`تعذّر حفظ البنود فأُلغي إنشاء الفاتورة: ${e2.message}`);
+    }
     toast.success("تم إنشاء الفاتورة");
     setOpen(false);
     load();
   }
 
-  async function remove(id: string) {
+  async function remove(inv: Invoice) {
+    if (Number(inv.paid_amount) > 0 || !["draft", "cancelled"].includes(inv.status))
+      return toast.error("لا تُحذف فاتورة صادرة أو عليها أداء؛ استرجع الأداء ثم ألغِها لتبقى في السجل");
     if (!confirm("حذف الفاتورة نهائياً؟")) return;
+    const id = inv.id;
     const { error } = await supabase.from("invoices").delete().eq("id", id);
     if (error) return toast.error(error.message);
     toast.success("تم الحذف");
@@ -226,10 +243,29 @@ function InvoicesPage() {
     const amount = Number(raw);
     if (!Number.isFinite(amount) || amount <= 0 || amount > remaining) return toast.error("مبلغ أداء غير صالح أو يتجاوز المتبقي");
     const paid = Number(inv.paid_amount) + amount;
-    const status = paid >= Number(inv.total) ? "paid" : "partial";
-    const { error } = await supabase.from("invoices").update({ paid_amount: paid, status }).eq("id", inv.id);
+    const status = invoiceStatusAfterPayment(Number(inv.total), paid, inv.due_date);
+    const { data: updated, error } = await supabase.from("invoices")
+      .update({ paid_amount: paid, status }).eq("id", inv.id).eq("paid_amount", inv.paid_amount).select("id");
     if (error) return toast.error(error.message);
+    if (!updated?.length) { toast.error("تغيّر أداء الفاتورة من مكان آخر؛ حدّث الصفحة ثم أعد المحاولة"); load(); return; }
     toast.success(status === "paid" ? "أُديت الفاتورة بالكامل" : "سُجل أداء جزئي");
+    load();
+  }
+
+  async function refundPayment(inv: Invoice) {
+    const paidBefore = Number(inv.paid_amount);
+    if (paidBefore <= 0) return toast.info("لا أداء على هذه الفاتورة لاسترجاعه");
+    const raw = prompt(`المدفوع ${paidBefore.toFixed(2)} MAD — مبلغ الاسترجاع الآن:`, paidBefore.toFixed(2));
+    if (raw === null) return;
+    const amount = Number(raw);
+    if (!Number.isFinite(amount) || amount <= 0 || amount > paidBefore) return toast.error("مبلغ استرجاع غير صالح أو يتجاوز المدفوع");
+    const paid = paidBefore - amount;
+    const status = invoiceStatusAfterPayment(Number(inv.total), paid, inv.due_date);
+    const { data: updated, error } = await supabase.from("invoices")
+      .update({ paid_amount: paid, status }).eq("id", inv.id).eq("paid_amount", inv.paid_amount).select("id");
+    if (error) return toast.error(error.message);
+    if (!updated?.length) { toast.error("تغيّر أداء الفاتورة من مكان آخر؛ حدّث الصفحة ثم أعد المحاولة"); load(); return; }
+    toast.success("استرجع الأداء ونقص المحصّل وعادت المستحقات بالمبلغ نفسه");
     load();
   }
 
@@ -259,11 +295,9 @@ function InvoicesPage() {
     [rows, q, customerMap],
   );
   const kpi = useMemo(() => {
-    const issued = filtered.filter((r) => ["sent", "partial", "paid", "overdue"].includes(r.status));
-    const total = issued.reduce((s, r) => s + Number(r.total), 0);
-    const paid = issued.reduce((s, r) => s + Math.min(Number(r.paid_amount), Number(r.total)), 0);
-    return { count: filtered.length, total, paid, due: Math.max(total - paid, 0) };
-  }, [filtered]);
+    const st = customerStatement(rows as never);
+    return { count: rows.filter((r) => !r.archived_at).length, total: st.invoiced, paid: st.paid, due: st.due };
+  }, [rows]);
 
   return (
     <>
@@ -335,7 +369,7 @@ function InvoicesPage() {
                     <Select value={form.status} onValueChange={(v) => setForm({ ...form, status: v })}>
                       <SelectTrigger><SelectValue /></SelectTrigger>
                       <SelectContent>
-                        {Object.entries(STATUS).map(([k, v]) => <SelectItem key={k} value={k}>{v.label}</SelectItem>)}
+                        {Object.entries(STATUS).filter(([k]) => ["draft", "sent"].includes(k)).map(([k, v]) => <SelectItem key={k} value={k}>{v.label}</SelectItem>)}
                       </SelectContent>
                     </Select>
                   </div>
@@ -418,7 +452,7 @@ function InvoicesPage() {
       ) : filtered.length === 0 ? (
         <EmptyState icon={FileText} title="لا توجد فواتير" description={q ? "لا نتائج مطابقة للبحث" : "ابدأ بإصدار أول فاتورة نقل"} />
       ) : (
-        <div className="rounded-lg border bg-card overflow-hidden">
+        <div className="rounded-lg border bg-card overflow-x-auto">
           <table className="w-full text-sm">
             <thead className="bg-secondary/50 text-right">
               <tr>
@@ -440,11 +474,14 @@ function InvoicesPage() {
                   <td className="p-3">{r.due_date ?? "—"}</td>
                   <td className="p-3 font-semibold">{Number(r.total).toFixed(2)}</td>
                   <td className="p-3">
-                    <Badge variant={STATUS[r.status]?.variant ?? "outline"}>{STATUS[r.status]?.label ?? r.status}</Badge>
+                    <Badge variant={STATUS[effectiveInvoiceStatus(r as never)]?.variant ?? "outline"}>{STATUS[effectiveInvoiceStatus(r as never)]?.label ?? r.status}</Badge>
                   </td>
                   <td className="p-3 whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
                     {["sent", "partial", "overdue"].includes(r.status) && (
                       <Button variant="outline" size="sm" onClick={() => recordPayment(r)}>تسجيل أداء</Button>
+                    )}
+                    {Number(r.paid_amount) > 0 && r.status !== "cancelled" && (
+                      <Button variant="ghost" size="sm" onClick={() => refundPayment(r)}>استرجاع أداء</Button>
                     )}
                     {r.status === "draft" && (
                       <Button variant="outline" size="sm" onClick={async () => {
@@ -455,7 +492,7 @@ function InvoicesPage() {
                     {!["paid", "cancelled"].includes(r.status) && (
                       <Button variant="ghost" size="sm" onClick={() => cancelInvoice(r)}>إلغاء</Button>
                     )}
-                    <Button variant="ghost" size="icon" onClick={() => remove(r.id)} aria-label="حذف">
+                    <Button variant="ghost" size="icon" onClick={() => remove(r)} aria-label="حذف">
                       <Trash2 className="h-4 w-4 text-destructive" />
                     </Button>
                   </td>
@@ -536,11 +573,13 @@ function InvoicesPage() {
                     <div className="flex justify-between"><span>المجموع الجزئي:</span><span>{formatMoney(viewing.subtotal, tenant?.currency)}</span></div>
                     <div className="flex justify-between"><span>TVA {viewing.tax_rate}%:</span><span>{formatMoney(viewing.tax_amount, tenant?.currency)}</span></div>
                     <div className="flex justify-between font-bold text-lg border-t pt-1"><span>الإجمالي:</span><span>{formatMoney(viewing.total, tenant?.currency)}</span></div>
+                    <div className="flex justify-between"><span>المدفوع:</span><span>{formatMoney(Math.min(Number(viewing.paid_amount), Number(viewing.total)), tenant?.currency)}</span></div>
+                    <div className="flex justify-between font-bold"><span>المتبقي:</span><span>{formatMoney(Math.max(Number(viewing.total) - Number(viewing.paid_amount), 0), tenant?.currency)}</span></div>
                   </div>
                 </div>
                 {viewing.notes && <div className="mt-4 pt-4 border-t text-sm whitespace-pre-line"><b>ملاحظات:</b> {viewing.notes}</div>}
                 {stampUrl && (
-                  <img src={stampUrl} alt="stamp" className="absolute bottom-6 left-6 h-24 opacity-80 -rotate-6" />
+                  <img src={stampUrl} alt="stamp" className="mt-6 h-24 opacity-80 -rotate-6" />
                 )}
                 {tenant?.invoice_footer && (
                   <div className="mt-6 pt-3 border-t text-center text-xs text-gray-600 whitespace-pre-line">{tenant.invoice_footer}</div>

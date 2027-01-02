@@ -69,7 +69,7 @@ function HRPage() {
 
   return (
     <>
-      <PageHeader title="الموارد البشرية" subtitle="الموظفون، الحضور، الإجازات، والرواتب" />
+      <PageHeader title="الموارد البشرية" subtitle="الموظفون، الحضور، الإجازات، والرواتب — الرواتب هنا تشغيلية ولا تدخل ربح اللوحة؛ سجّلها مصروف رواتب في المالية مرة واحدة فقط" />
 
       <div className="grid gap-3 sm:grid-cols-4 mb-6">
         <Stat label="الموظفون" value={employees.length} />
