@@ -73,7 +73,7 @@ function ShipmentsPage() {
       supabase.from("shipments")
         .select("id,shipment_number,origin,destination,distance_km,status,order_id,vehicle_id,driver_id,scope,origin_country,origin_city,destination_country,destination_city,vehicles(plate_number),drivers(full_name),transport_orders(order_number)")
         .order("created_at", { ascending: false }),
-      supabase.from("transport_orders").select("id,order_number").order("created_at", { ascending: false }),
+      supabase.from("transport_orders").select("id,order_number,status").is("archived_at", null).neq("status", "cancelled").order("created_at", { ascending: false }),
       supabase.from("vehicles").select("id,plate_number"),
       supabase.from("drivers").select("id,full_name"),
     ]);
@@ -104,6 +104,12 @@ function ShipmentsPage() {
     });
     setSaving(false);
     if (error) return toast.error(error.message);
+    if (form.status === "delivered" && form.order_id !== "none") {
+      const { error: e2 } = await supabase.from("transport_orders")
+        .update({ status: "delivered", delivery_date: new Date().toISOString().slice(0, 10) })
+        .eq("id", form.order_id).neq("status", "cancelled");
+      if (e2) return toast.error(`أُضيفت الشحنة لكن تعذّر تسليم طلبها: ${e2.message}`);
+    }
     toast.success("تمت إضافة الشحنة");
     setOpen(false);
     setForm({
@@ -116,14 +122,22 @@ function ShipmentsPage() {
   };
 
   const onQuickStatus = async (id: string, status: Status) => {
+    const shipment = rows.find((r) => r.id === id);
     const { error } = await supabase.from("shipments").update({ status }).eq("id", id);
     if (error) return toast.error(error.message);
-    // Link: delivering a shipment delivers its transport order (revenue enters once).
-    const shipment = rows.find((r) => r.id === id);
-    if (status === "delivered" && shipment?.order_id) {
-      await supabase.from("transport_orders")
-        .update({ status: "delivered", delivery_date: new Date().toISOString().slice(0, 10) })
-        .eq("id", shipment.order_id).neq("status", "delivered");
+    // Two-way link: delivering delivers the order (revenue once);
+    // un-delivering returns it to in_transit so revenue leaves again.
+    if (shipment?.order_id) {
+      const patch: { status: "delivered" | "in_transit"; delivery_date: string | null } | null = status === "delivered"
+        ? { status: "delivered", delivery_date: new Date().toISOString().slice(0, 10) }
+        : shipment.status === "delivered"
+          ? { status: "in_transit", delivery_date: null }
+          : null;
+      if (patch) {
+        const { error: e2 } = await supabase.from("transport_orders")
+          .update(patch).eq("id", shipment.order_id).neq("status", "cancelled");
+        if (e2) return toast.error(`تحدّثت الشحنة لكن تعذّر انعكاسها على الطلب: ${e2.message}`);
+      }
     }
     toast.success("تم تحديث الحالة وانعكس على الطلب");
     load();

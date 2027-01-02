@@ -321,10 +321,8 @@ export const sendPasswordReset = createServerFn({ method: "POST" })
     void userId;
 
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-    const { error } = await supabaseAdmin.auth.admin.generateLink({
-      type: "recovery",
-      email: target.email,
-    });
+    // Actually send the recovery email; generateLink alone sends nothing.
+    const { error } = await supabaseAdmin.auth.resetPasswordForEmail(target.email);
     if (error) throw new Error(error.message);
 
     return { ok: true, email: target.email };

@@ -26,8 +26,8 @@ export const Route = createFileRoute("/api/public/hooks/scan-alerts")({
         const last7 = new Date(now.getTime() - 7 * 864e5).toISOString();
 
         const [docs, maints, invs, incs, existing] = await Promise.all([
-          supabaseAdmin.from("documents").select("tenant_id,name,expiry_date").not("expiry_date", "is", null).lte("expiry_date", in30),
-          supabaseAdmin.from("maintenance_records").select("tenant_id,description,next_service_date").not("next_service_date", "is", null).lte("next_service_date", in30),
+          supabaseAdmin.from("documents").select("tenant_id,title,expiry_date").not("expiry_date", "is", null).lte("expiry_date", in30),
+          supabaseAdmin.from("maintenance_records").select("tenant_id,maintenance_type,scheduled_date,status").not("scheduled_date", "is", null).lte("scheduled_date", in30),
           supabaseAdmin.from("invoices").select("tenant_id,invoice_number,due_date,total").in("status", ["sent", "draft"]).not("due_date", "is", null).lt("due_date", nowIso),
           supabaseAdmin.from("incidents").select("tenant_id,description,incident_date").gte("incident_date", last7),
           supabaseAdmin.from("notifications").select("tenant_id,type,title").eq("is_read", false),
@@ -41,20 +41,20 @@ export const Route = createFileRoute("/api/public/hooks/scan-alerts")({
             tenant_id: d.tenant_id,
             type: "document_expiry",
             severity: expired ? "error" : "warning",
-            title: expired ? `وثيقة منتهية: ${d.name}` : `وثيقة تنتهي قريباً: ${d.name}`,
+            title: expired ? `وثيقة منتهية: ${d.title}` : `وثيقة تنتهي قريباً: ${d.title}`,
             message: `تاريخ الانتهاء: ${new Date(d.expiry_date).toLocaleDateString("ar")}`,
             link: "/app/documents",
           });
         });
 
         (maints.data ?? []).forEach((m: any) => {
-          const overdue = new Date(m.next_service_date) < now;
+          const overdue = new Date(m.scheduled_date) < now;
           alerts.push({
             tenant_id: m.tenant_id,
             type: "maintenance_due",
             severity: overdue ? "error" : "warning",
             title: overdue ? "صيانة متأخرة" : "صيانة مستحقة قريباً",
-            message: `${m.description ?? "صيانة"} — ${new Date(m.next_service_date).toLocaleDateString("ar")}`,
+            message: `${m.maintenance_type ?? "صيانة"} — ${new Date(m.scheduled_date).toLocaleDateString("ar")}`,
             link: "/app/maintenance",
           });
         });

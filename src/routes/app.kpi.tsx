@@ -19,6 +19,7 @@ import {
   Cell,
 } from "recharts";
 import { StatCard, type StatTone } from "@/components/stat-card";
+import { accrualRevenue, monthlySeries, operatingCost } from "@/lib/accounting";
 
 export const Route = createFileRoute("/app/kpi")({
   component: KpiPage,
@@ -54,68 +55,60 @@ function KpiPage() {
 
   useEffect(() => {
     (async () => {
-      const [v, vu, d, c, o, od, rev, exp, fuel, maint, inc, allOrders, ordersWithDate, expensesWithDate] = await Promise.all([
-        supabase.from("vehicles").select("id", { count: "exact", head: true }),
-        supabase.from("vehicles").select("id", { count: "exact", head: true }).eq("status", "in_use"),
-        supabase.from("drivers").select("id", { count: "exact", head: true }),
-        supabase.from("customers").select("id", { count: "exact", head: true }),
-        supabase.from("transport_orders").select("id", { count: "exact", head: true }),
-        supabase.from("transport_orders").select("price").eq("status", "delivered"),
-        supabase.from("transport_orders").select("price").eq("status", "delivered"),
-        supabase.from("expenses").select("amount,category"),
-        supabase.from("fuel_logs").select("liters,cost"),
-        supabase.from("maintenance_records").select("cost,status"),
-        supabase.from("incidents").select("repair_cost"),
-        supabase.from("transport_orders").select("status,price,customer_id,created_at"),
-        supabase.from("transport_orders").select("price,created_at").eq("status", "delivered"),
-        supabase.from("expenses").select("amount,expense_date,created_at"),
+      const [v, vu, d, c, o, exp, fuel, maint, inc, allOrders] = await Promise.all([
+        supabase.from("vehicles").select("id", { count: "exact", head: true }).is("archived_at", null),
+        supabase.from("vehicles").select("id", { count: "exact", head: true }).is("archived_at", null).eq("status", "in_use"),
+        supabase.from("drivers").select("id", { count: "exact", head: true }).is("archived_at", null),
+        supabase.from("customers").select("id", { count: "exact", head: true }).is("archived_at", null),
+        supabase.from("transport_orders").select("id", { count: "exact", head: true }).is("archived_at", null),
+        supabase.from("expenses").select("amount,category,expense_date,archived_at"),
+        supabase.from("fuel_logs").select("liters,cost,fuel_date,created_at"),
+        supabase.from("maintenance_records").select("cost,status,completed_date,created_at,archived_at"),
+        supabase.from("incidents").select("repair_cost,incident_date,created_at"),
+        supabase.from("transport_orders").select("status,price,currency,customer_id,delivery_date,created_at,archived_at"),
       ]);
       const sum = (arr: any[] | null, k: string) => (arr ?? []).reduce((a, b) => a + Number(b[k] ?? 0), 0);
+      const orders = (allOrders.data ?? []) as any[];
+      const delivered = orders.filter((r) => r.status === "delivered" && !r.archived_at && (!r.currency || r.currency === "MAD"));
+      const cost = operatingCost({ expenses: exp.data as never, fuel: fuel.data as never, maintenance: maint.data as never, incidents: inc.data as never });
       setS({
         vehicles: v.count ?? 0,
         vehiclesInUse: vu.count ?? 0,
         drivers: d.count ?? 0,
         customers: c.count ?? 0,
         orders: o.count ?? 0,
-        ordersDelivered: (od.data ?? []).length,
-        revenue: sum(rev.data, "price"),
-        expenses: sum((exp.data ?? []).filter((r: any) => r.category !== "fuel" && r.category !== "maintenance"), "amount"),
+        ordersDelivered: delivered.length,
+        revenue: accrualRevenue(orders as never),
+        expenses: cost.manual,
         fuelLiters: sum(fuel.data, "liters"),
-        fuelCost: sum(fuel.data, "cost"),
-        maintenanceCost: sum((maint.data ?? []).filter((r: any) => r.status === "completed"), "cost"),
+        fuelCost: cost.fuel,
+        maintenanceCost: cost.maintenance,
         incidents: (inc.data ?? []).length,
-        incidentsCost: sum(inc.data, "repair_cost"),
+        incidentsCost: cost.incidents,
       });
 
-      // Build 6-month trend
-      const months: MonthPoint[] = [];
-      const now = new Date();
-      for (let i = 5; i >= 0; i--) {
-        const dt = new Date(now.getFullYear(), now.getMonth() - i, 1);
-        const key = `${dt.getFullYear()}-${dt.getMonth()}`;
-        const label = dt.toLocaleDateString("ar", { month: "short" });
-        months.push({ month: label, revenue: 0, expenses: 0 });
-        (ordersWithDate.data ?? []).forEach((r: any) => {
-          const d = new Date(r.created_at);
-          if (`${d.getFullYear()}-${d.getMonth()}` === key) months[months.length - 1].revenue += Number(r.price ?? 0);
-        });
-        (expensesWithDate.data ?? []).forEach((r: any) => {
-          const d = new Date(r.expense_date ?? r.created_at);
-          if (`${d.getFullYear()}-${d.getMonth()}` === key) months[months.length - 1].expenses += Number(r.amount ?? 0);
-        });
-      }
-      setTrend(months);
+      // Same monthly definition as the dashboard: delivery-date revenue,
+      // manual (non fuel/maintenance) + fuel logs + completed maintenance
+      // + incidents, each counted once.
+      setTrend(
+        monthlySeries(orders as never, exp.data as never, fuel.data as never, maint.data as never, inc.data as never)
+          .map((m) => ({
+            month: new Date(`${m.month}-01T00:00:00`).toLocaleDateString("ar", { month: "short" }),
+            revenue: m.revenue,
+            expenses: m.expenses,
+          })),
+      );
 
-      // Order status distribution
       const statusMap: Record<string, number> = {};
-      (allOrders.data ?? []).forEach((r: any) => {
+      orders.filter((r) => !r.archived_at).forEach((r) => {
         statusMap[r.status] = (statusMap[r.status] ?? 0) + 1;
       });
       setOrderStatus(Object.entries(statusMap).map(([name, value]) => ({ name, value })));
 
-      // Top customers by revenue
+      // Top customers by delivered MAD revenue only — the same population
+      // as the revenue card, never pending/cancelled/archived orders.
       const custMap: Record<string, number> = {};
-      (allOrders.data ?? []).forEach((r: any) => {
+      delivered.forEach((r) => {
         if (r.customer_id) custMap[r.customer_id] = (custMap[r.customer_id] ?? 0) + Number(r.price ?? 0);
       });
       const topIds = Object.entries(custMap).sort((a, b) => b[1] - a[1]).slice(0, 5);

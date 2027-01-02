@@ -33,7 +33,7 @@ export const generateAlerts = createServerFn({ method: "POST" })
     // 1. Documents expiring in <=30 days
     const { data: docs } = await supabase
       .from("documents")
-      .select("id,name,expiry_date")
+      .select("id,title,expiry_date")
       .not("expiry_date", "is", null)
       .lte("expiry_date", in30);
     (docs ?? []).forEach((d: any) => {
@@ -42,7 +42,7 @@ export const generateAlerts = createServerFn({ method: "POST" })
         tenant_id: tenantId,
         type: "document_expiry",
         severity: expired ? "error" : "warning",
-        title: expired ? `وثيقة منتهية: ${d.name}` : `وثيقة تنتهي قريباً: ${d.name}`,
+        title: expired ? `وثيقة منتهية: ${d.title}` : `وثيقة تنتهي قريباً: ${d.title}`,
         message: `تاريخ الانتهاء: ${new Date(d.expiry_date).toLocaleDateString("ar")}`,
         link: "/app/documents",
       });
@@ -51,17 +51,17 @@ export const generateAlerts = createServerFn({ method: "POST" })
     // 2. Maintenance due
     const { data: maints } = await supabase
       .from("maintenance_records")
-      .select("id,description,next_service_date,vehicle_id")
-      .not("next_service_date", "is", null)
-      .lte("next_service_date", in30);
+      .select("id,maintenance_type,scheduled_date,status,vehicle_id")
+      .not("scheduled_date", "is", null)
+      .lte("scheduled_date", in30);
     (maints ?? []).forEach((m: any) => {
-      const overdue = new Date(m.next_service_date) < now;
+      const overdue = new Date(m.scheduled_date) < now;
       alerts.push({
         tenant_id: tenantId,
         type: "maintenance_due",
         severity: overdue ? "error" : "warning",
         title: overdue ? "صيانة متأخرة" : "صيانة مستحقة قريباً",
-        message: `${m.description ?? "صيانة"} — ${new Date(m.next_service_date).toLocaleDateString("ar")}`,
+        message: `${m.maintenance_type ?? "صيانة"} — ${new Date(m.scheduled_date).toLocaleDateString("ar")}`,
         link: "/app/maintenance",
       });
     });

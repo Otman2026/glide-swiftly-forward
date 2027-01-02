@@ -89,6 +89,9 @@ function MaintPage() {
       odometer: form.odometer ? Number(form.odometer) : null,
       notes: form.notes || null,
       vehicle_id: form.vehicle_id || null,
+      completed_date: form.status === "completed"
+        ? (rows.find((r) => r.id === editingId)?.completed_date ?? new Date().toISOString().slice(0, 10))
+        : null,
     };
     if (editingId) {
       const { error } = await supabase.from("maintenance_records").update(payload).eq("id", editingId);
@@ -107,7 +110,8 @@ function MaintPage() {
   };
 
   const onClose = async (id: string) => {
-    const cost = prompt("التكلفة النهائية (MAD):", "0");
+    const existing = rows.find((r) => r.id === id);
+    const cost = prompt("التكلفة النهائية (MAD):", String(existing?.cost ?? 0));
     if (cost === null) return;
     const { error } = await supabase.from("maintenance_records").update({
       status: "completed",
@@ -137,7 +141,7 @@ function MaintPage() {
     scheduled: rows.filter((r) => r.status === "scheduled").length,
     in_progress: rows.filter((r) => r.status === "in_progress").length,
     completed: rows.filter((r) => r.status === "completed").length,
-    cost: rows.reduce((s, r) => s + Number(r.cost), 0),
+    cost: rows.filter((r) => r.status === "completed").reduce((s, r) => s + Number(r.cost), 0),
   };
 
   return (

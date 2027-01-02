@@ -73,7 +73,6 @@ function GpsPage() {
       .from("gps_devices")
       .update({
         archived_at: archive ? new Date().toISOString() : null,
-        archived_reason: archive ? reason : null,
       } as never)
       .eq("id", d.id);
     if (error) return toast.error(error.message);

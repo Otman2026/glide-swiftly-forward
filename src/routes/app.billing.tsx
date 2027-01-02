@@ -281,7 +281,7 @@ function BillingPage() {
             </div>
           </div>
           <div className="mt-4 grid gap-2 text-sm">
-            <Metric label="الحالة" value={subscription?.status ? getStatusLabel(subscription.status) : "نشط"} />
+            <Metric label="الحالة" value={subscription?.status ? getStatusLabel(subscription.status) : "لا اشتراك مسجل"} />
             <Metric label="المستخدمون" value={subscription?.max_users?.toLocaleString("ar") ?? "—"} />
             <Metric label="المركبات" value={subscription?.max_vehicles?.toLocaleString("ar") ?? "—"} />
           </div>
@@ -295,14 +295,14 @@ function BillingPage() {
             <div>
               <div className="text-sm text-muted-foreground">صلاحية الاشتراك</div>
               <div className="text-xl font-black text-foreground">
-                {daysLeft === null ? "مفتوح" : `${daysLeft.toLocaleString("ar")} يوم`}
+                {daysLeft === null ? "غير محددة" : `${daysLeft.toLocaleString("ar")} يوم`}
               </div>
             </div>
           </div>
           <p className="mt-4 text-sm leading-6 text-muted-foreground">
             {subscription?.ends_at
               ? `ينتهي في ${new Date(subscription.ends_at).toLocaleDateString("ar")}`
-              : "لا يوجد تاريخ انتهاء محدد للخطة الحالية."}
+              : subscription ? "لا يوجد تاريخ انتهاء محدد للخطة الحالية." : "لا اشتراك مسجل بعد؛ اشترك أو اطلب رمز التفعيل من مالك النظام."}
           </p>
         </section>
 

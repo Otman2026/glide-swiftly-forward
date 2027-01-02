@@ -233,7 +233,17 @@ export function userModuleLevel(input: {
 
 export function moduleForRoute(route: string): string | null {
   if (ALWAYS_ALLOWED_ROUTES.includes(route)) return null;
-  return MODULES.find((m) => m.routes.includes(route))?.module ?? null;
+  // Longest-prefix match so sub-routes (e.g. /app/customers/$id) inherit
+  // their section module instead of escaping the matrix.
+  let best: { module: string; len: number } | null = null;
+  for (const m of MODULES) {
+    for (const r of m.routes) {
+      if ((route === r || route.startsWith(`${r}/`)) && (!best || r.length > best.len)) {
+        best = { module: m.module, len: r.length };
+      }
+    }
+  }
+  return best?.module ?? null;
 }
 
 /** Nav/route visibility: owner and company admin see all; others by matrix. */

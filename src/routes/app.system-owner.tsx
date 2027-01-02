@@ -114,7 +114,7 @@ function SystemOwnerPage() {
         <Crown className="mx-auto h-12 w-12 text-destructive" />
         <h2 className="mt-4 text-xl font-black">هذه الصفحة مقصورة على مالك النظام</h2>
         <p className="mt-2 text-sm text-muted-foreground">
-          الوصول محجوز لحساب <code dir="ltr">otnaj.2017@gmail.com</code> فقط.
+          الوصول محجوز لمالك النظام وحده.
         </p>
       </div>
     );
@@ -705,9 +705,9 @@ function ReportTab({ stats, userCount, plans, licenses }: any) {
     { g: "✅ مكتمل", label: "التقارير الاحترافية + الطباعة بالشعار" },
     { g: "✅ مكتمل", label: "RLS مطبقة على كل الجداول + دالة has_role/is_system_owner" },
     { g: "⚠️ إعداد يدوي", label: "Stripe — تفعيل مفاتيح الإنتاج من إعدادات Stripe" },
-    { g: "⚠️ إعداد يدوي", label: "تغيير كلمة مرور مالك النظام الأولى (SaifoOwner2026!) بعد أول دخول" },
+    { g: "⚠️ إعداد يدوي", label: "تدوير كلمة مرور مالك النظام وتفعيل التحقق بخطوتين" },
     { g: "⚠️ إعداد يدوي", label: "إعداد Google OAuth إن رغب المستخدم في تفعيله" },
-    { g: "ℹ️ ملاحظة", label: "معلومات الاتصال لمالك النظام: otnaj.2017@gmail.com (للاسترجاع فقط)" },
+    { g: "ℹ️ ملاحظة", label: "بيانات مالك النظام مخفية عن جميع الحسابات" },
   ];
   return (
     <>
@@ -724,8 +724,7 @@ function ReportTab({ stats, userCount, plans, licenses }: any) {
       </div>
       <div className="mt-6 rounded-2xl border border-accent/40 bg-accent/5 p-5 text-sm">
         <p className="font-bold text-accent mb-2">حساب مالك النظام</p>
-        <p>البريد: <code dir="ltr">otnaj.2017@gmail.com</code></p>
-        <p>كلمة المرور المؤقتة: <code dir="ltr">SaifoOwner2026!</code></p>
+        <p>كلمة المرور لا تُعرض هنا أبدًا؛ غيّرها من الإعدادات ← الحساب الشخصي.</p>
         <p className="mt-2 text-xs text-muted-foreground">
           هذا الحساب محمي على مستوى قاعدة البيانات — لا يمكن إنشاء ثانٍ أو نسخه أو ترقيته أو حذفه من داخل التطبيق.
         </p>

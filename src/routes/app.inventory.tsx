@@ -418,16 +418,41 @@ function MovementsTab({
       newQty -= qty; from = item.warehouse_id;
     } else if (form.movement_type === "transfer") {
       if (!form.to_warehouse_id) { setSaving(false); return toast.error("اختر المستودع الوجهة"); }
+      if (form.to_warehouse_id === item.warehouse_id) { setSaving(false); return toast.error("المستودع الوجهة هو نفسه المصدر"); }
+      if (qty > Number(item.quantity)) { setSaving(false); return toast.error("كمية التحويل تتجاوز المتوفر في المخزون"); }
+      newQty -= qty;
       from = item.warehouse_id; to = form.to_warehouse_id;
     } else if (form.movement_type === "adjust") {
       newQty = qty;
     }
 
-    // Update item
-    const updates: Partial<Item> = { quantity: newQty };
-    if (form.movement_type === "transfer") updates.warehouse_id = form.to_warehouse_id;
-    const { error: uerr } = await supabase.from("inventory_items").update(updates).eq("id", form.item_id);
+    // Update item, guarded on the quantity we read so a concurrent
+    // movement is never silently overwritten.
+    const { data: updated, error: uerr } = await supabase.from("inventory_items")
+      .update({ quantity: newQty }).eq("id", form.item_id).eq("quantity", item.quantity).select("id");
     if (uerr) { setSaving(false); return toast.error(uerr.message); }
+    if (!updated?.length) { setSaving(false); return toast.error("تغيّر المخزون من مكان آخر؛ حدّث الصفحة ثم أعد المحاولة"); }
+
+    // Partial transfer: the moved quantity becomes its own row in the
+    // destination warehouse; the remainder stays in the source.
+    if (form.movement_type === "transfer") {
+      const { error: terr } = await supabase.from("inventory_items").insert({
+        tenant_id: tenantId,
+        warehouse_id: form.to_warehouse_id,
+        location_id: null,
+        sku: item.sku,
+        name: item.name,
+        unit: item.unit,
+        quantity: qty,
+        min_quantity: item.min_quantity,
+        unit_cost: item.unit_cost,
+      });
+      if (terr) {
+        await supabase.from("inventory_items").update({ quantity: item.quantity }).eq("id", form.item_id);
+        setSaving(false);
+        return toast.error(`تعذّر إنشاء كمية الوجهة فأُلغي التحويل: ${terr.message}`);
+      }
+    }
 
     // Insert movement
     const { error } = await supabase.from("stock_movements").insert({

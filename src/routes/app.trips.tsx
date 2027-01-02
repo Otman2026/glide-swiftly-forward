@@ -171,8 +171,11 @@ function TripsPage() {
   };
 
   const filtered = rows.filter((r) => q ? r.trip_number.toLowerCase().includes(q.toLowerCase()) : true);
-  const revenue = rows.reduce((s, r) => s + (Number(r.revenue) || 0), 0);
-  const cost = rows.reduce((s, r) => s + (Number(r.cost) || 0), 0);
+  // Trip revenue/cost are manual operational figures, not the accounting
+  // revenue (delivered orders). Totals cover completed trips only.
+  const completedTrips = rows.filter((r) => r.status === "completed");
+  const revenue = completedTrips.reduce((s, r) => s + (Number(r.revenue) || 0), 0);
+  const cost = completedTrips.reduce((s, r) => s + (Number(r.cost) || 0), 0);
   const active = rows.filter(r => r.status === "in_progress").length;
   const done = rows.filter(r => r.status === "completed").length;
 
@@ -257,8 +260,8 @@ function TripsPage() {
       <div className="mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <StatCard label="جارية" value={active} tone="brand" />
         <StatCard label="مكتملة" value={done} tone="success" />
-        <StatCard label="الإيرادات" value={`${(revenue / 1000).toFixed(1)}K MAD`} tone="info" />
-        <StatCard label="صافي الربح" value={`${((revenue - cost) / 1000).toFixed(1)}K MAD`} tone={revenue - cost >= 0 ? "success" : "danger"} />
+        <StatCard label="إيرادات الرحلات المكتملة (تشغيلية)" value={`${(revenue / 1000).toFixed(1)}K MAD`} tone="info" />
+        <StatCard label="ربح الرحلات المكتملة (تشغيلي)" value={`${((revenue - cost) / 1000).toFixed(1)}K MAD`} tone={revenue - cost >= 0 ? "success" : "danger"} />
       </div>
 
 

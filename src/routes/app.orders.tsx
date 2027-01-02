@@ -102,7 +102,7 @@ function OrdersPage() {
       origin_country: form.origin_country, origin_city: form.origin_city,
       destination_country: form.destination_country, destination_city: form.destination_city,
       scope,
-      pickup_date: form.pickup_date || null, delivery_date: form.delivery_date || null,
+      pickup_date: form.pickup_date || null, delivery_date: form.delivery_date || (form.status === "delivered" ? new Date().toISOString().slice(0, 10) : null),
       price: form.price ? Number(form.price) : null, currency: form.currency,
       status: form.status,
       goods_description: form.goods_description || null,
@@ -115,7 +115,11 @@ function OrdersPage() {
   };
 
   const setStatus = async (id: string, status: Status, msg: string) => {
-    const { error } = await supabase.from("transport_orders").update({ status }).eq("id", id);
+    const order = rows.find((r) => r.id === id);
+    const patch: { status: Status; delivery_date?: string | null } = { status };
+    if (status === "delivered" && !order?.delivery_date) patch.delivery_date = new Date().toISOString().slice(0, 10);
+    if (status !== "delivered" && order?.status === "delivered") patch.delivery_date = null;
+    const { error } = await supabase.from("transport_orders").update(patch).eq("id", id);
     if (error) toast.error(error.message); else { toast.success(msg); load(); }
   };
 
@@ -133,12 +137,15 @@ function OrdersPage() {
       origin: o.origin, destination: o.destination, status: "planned",
     });
     if (e1) return toast.error(e1.message);
-    await supabase.from("transport_orders").update({ status: "assigned" }).eq("id", o.id);
+    const { error: e2 } = await supabase.from("transport_orders").update({ status: "assigned" }).eq("id", o.id);
+    if (e2) return toast.error(`أُنشئت الشحنة لكن تعذّر تحديث الطلب: ${e2.message}`);
     toast.success(`تم إنشاء الشحنة ${shipNumber}`);
     load();
   };
 
   const onDelete = async (id: string) => {
+    const order = rows.find((r) => r.id === id);
+    if (order?.status === "delivered") return toast.error("لا يُحذف طلب مسلّم دخل الإيراد؛ ألغِ تسليمه أولًا أو أرشفه");
     if (!confirm("حذف هذا الأمر؟")) return;
     const { error } = await supabase.from("transport_orders").delete().eq("id", id);
     if (error) toast.error(error.message); else { toast.success("تم الحذف"); load(); }
