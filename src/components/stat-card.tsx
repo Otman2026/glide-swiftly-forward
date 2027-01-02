@@ -79,13 +79,23 @@ export function StatCard({
   const body = (
     <div
       className={cn(
-        "group relative overflow-hidden rounded-2xl border-2 p-5 shadow-sm transition-all duration-300",
-        "hover:-translate-y-0.5",
+        "group relative overflow-hidden rounded-2xl border-2 p-5 transition-all duration-300",
+        // 3D depth: layered shadows, top light edge, gentle lift + tilt.
+        // Presentation only — value, label, hint and link are unchanged.
+        "shadow-[inset_0_1px_0_0_rgba(255,255,255,0.55),inset_0_-2px_6px_0_rgba(15,23,42,0.08),0_2px_4px_rgba(15,23,42,0.08),0_12px_24px_-12px_rgba(15,23,42,0.35)]",
+        "motion-safe:[transform:perspective(900px)_rotateX(0deg)]",
+        "motion-safe:hover:[transform:perspective(900px)_rotateX(2.5deg)_rotateY(-2deg)_translateY(-4px)]",
+        "motion-safe:active:[transform:perspective(900px)_translateY(-1px)_scale(0.99)]",
         s.card,
         s.ring,
         s.glow,
       )}
     >
+      {/* glossy top sheen for the 3D surface */}
+      <div
+        aria-hidden
+        className="pointer-events-none absolute inset-x-0 top-0 h-1/2 bg-gradient-to-b from-white/35 via-white/10 to-transparent dark:from-white/10 dark:via-white/5"
+      />
       {/* decorative corner glow */}
       <div
         className={cn(
@@ -98,7 +108,9 @@ export function StatCard({
         {Icon ? (
           <div
             className={cn(
-              "flex h-11 w-11 items-center justify-center rounded-xl transition-transform group-hover:scale-110",
+              "flex h-11 w-11 items-center justify-center rounded-xl transition-transform duration-300",
+              "shadow-[inset_0_1px_0_0_rgba(255,255,255,0.6),inset_0_-3px_6px_0_rgba(15,23,42,0.15),0_6px_12px_-6px_rgba(15,23,42,0.45)]",
+              "motion-safe:group-hover:[transform:translateZ(24px)_scale(1.1)_rotate(-4deg)]",
               s.icon,
             )}
           >
@@ -127,7 +139,12 @@ export function StatCard({
       </div>
 
       <div className="relative mt-4">
-        <div className={cn("text-3xl font-black leading-none tracking-tight", s.value)}>
+        <div
+          className={cn(
+            "break-words text-3xl font-black leading-none tracking-tight [text-shadow:0_1px_0_rgba(255,255,255,0.6),0_3px_8px_rgba(15,23,42,0.18)]",
+            s.value,
+          )}
+        >
           {typeof value === "number" ? value.toLocaleString("en-US") : value}
           {suffix && <span className="mr-1 text-sm font-bold text-muted-foreground">{suffix}</span>}
         </div>
